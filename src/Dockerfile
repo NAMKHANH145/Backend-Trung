@@ -49,6 +49,10 @@ ENTRYPOINT ["/app/gateway"]
 # Keep backend last: existing docker build/smoke harnesses use the default target.
 FROM runtime AS backend
 
+# Docker seeds the dedicated auth volume with this directory's ownership and mode.
+USER root
+RUN mkdir -p /run/iot-auth && chown 1883:101 /run/iot-auth && chmod 2710 /run/iot-auth
+USER 1883:1883
 WORKDIR /app
 COPY --from=builder /app/server /app/server
 

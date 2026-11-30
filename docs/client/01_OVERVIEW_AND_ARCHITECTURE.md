@@ -85,7 +85,7 @@ Căn cứ tệp cấu hình thực tế `config/nginx/nginx.conf.template` và `
    - Nginx chuyển tiếp tới Supabase API Gateway (Envoy) để tới dịch vụ `supabase-storage`.
    - Flutter Web dùng Go API để list clip và xin grant. Browser GET/Range signed URL qua playback origin → listener playback → Envoy → private Storage. Nginx ở API origin chặn signed GET cho `media-video`. [Luồng phát](08_API_INTEGRATION_AND_STATE_HANDLING.md#phát-video-stage-8).
 4. **WebSocket (`/v1/ws`):**
-   - Nginx mặc định trả `404`. WebSocket hoạt động khi Go bật và proxy hỗ trợ Upgrade; không có `/v1/telemetry/ws`. [Kết nối và reconnect](08_API_INTEGRATION_AND_STATE_HANDLING.md#websocket-telemetry-stage-7).
+   - Compose gốc mở tuyến Nginx và Go khi `WEBSOCKET_ENABLED=true`; khi tắt Nginx trả `404`. Không có `/v1/telemetry/ws`. [Kết nối và reconnect](08_API_INTEGRATION_AND_STATE_HANDLING.md#websocket-telemetry-stage-7).
 5. **Kiểm tra trạng thái Nginx (`/healthz`):**
    - Nginx trực tiếp trả về `200 OK` (plain text) cho các bộ cân bằng tải hoặc kịch bản kiểm tra sơ bộ.
 6. **Lưu ý về tệp tĩnh và CORS:**

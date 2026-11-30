@@ -122,7 +122,7 @@ Hệ thống IoT Gateway–Server phục vụ thu thập dữ liệu cảm biế
 ### Các thành phần chính trong hệ thống:
 1. **Nginx (`config/nginx/nginx.conf.template`)**: HTTP reverse proxy duy nhất nhận traffic từ Cloudflare Tunnel / mạng ngoài, điều hướng các prefix:
     - `/v1/*`: Định tuyến vào Go Backend (REST API) theo template/profile được chọn.
-    - Exact `/v1/ws`: default template trả 404; P2 TLS template và opt-in P7 profile có route WebSocket qua perimeter auth. Xem [P7 opt-in runbook](config/nginx/P7-WS-OPT-IN.md). `/v1/telemetry/ws` không phải alias hiện hành.
+     - Exact `/v1/ws`: Compose gốc trả `404` khi `WEBSOCKET_ENABLED=false`; khi `true`, Nginx xác thực qua socket Unix rồi chuyển Upgrade tới Go. Không cần override riêng. Xem [runbook bật WebSocket](config/nginx/P7-WS-OPT-IN.md). `/v1/telemetry/ws` không phải alias.
    - `/auth/v1/*`: Định tuyến tới Supabase Auth (GoTrue qua Envoy gateway).
    - `/storage/v1/*`: Định tuyến tới Supabase Storage API (qua Envoy gateway).
 2. **Mosquitto MQTT Broker (`config/mosquitto/`)**:

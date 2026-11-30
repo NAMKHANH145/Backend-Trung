@@ -275,36 +275,34 @@ class PaperP2Tests(unittest.TestCase):
                          'proxy_set_header X-Forwarded-For $remote_addr;'):
             self.assertIn(required, text)
         self.assertNotIn('satisfy any', text)
-        self.assertNotIn('auth_request', (smoke.ROOT / 'config/nginx/nginx.conf.template').read_text())
-
-    def test_p7_ws_overlay_is_opt_in_and_uses_private_unix_verifier(self):
+    def test_base_ws_is_opt_in_and_preserves_media_mounts(self):
         base = (smoke.ROOT / 'docker-compose.yml').read_text()
         overlay = (smoke.ROOT / 'docker-compose.p7-ws.yml').read_text()
-        template = (smoke.ROOT / 'config/nginx/paper-p7-ws.conf.template').read_text()
-        default_nginx = (smoke.ROOT / 'config/nginx/nginx.conf.template').read_text()
+        template = (smoke.ROOT / 'config/nginx/nginx.conf.template').read_text()
+        nginx = base.split('  nginx:\n', 1)[1].split('  mosquitto:\n', 1)[0]
+        self.assertIn('WEBSOCKET_ENABLED=${WEBSOCKET_ENABLED:-false}', nginx)
         self.assertIn('WEBSOCKET_ENABLED: ${WEBSOCKET_ENABLED:-false}', base)
         self.assertIn('AUTH_UNIX_SOCKET_PATH: ${AUTH_UNIX_SOCKET_PATH:-}', base)
-        self.assertNotIn('auth_socket', base)
-        self.assertIn('auth_socket_p7:/run/iot-auth', overlay)
-        self.assertIn('auth_socket_p7:/run/iot-auth:ro', overlay)
-        self.assertIn('group_add:', overlay)
-        self.assertIn('chmod 2710 /run/iot-auth', overlay)
-        self.assertIn('cap_add: [ CHOWN, FOWNER, FSETID ]', overlay)
+        self.assertIn('WS_AUTH_UNIX_SOCKET_PATH: /run/iot-auth/auth.sock', base)
+        self.assertIn('auth_socket:/run/iot-auth', base)
+        self.assertIn('source: auth_socket', nginx)
+        self.assertIn('read_only: true', nginx)
+        self.assertIn('nocopy: true', nginx)
+        self.assertIn('stage8-media-playback.conf.template', nginx)
+        self.assertIn('18-validate-playback-key.envsh', nginx)
+        self.assertNotIn('volumes:', overlay)
         self.assertIn("WEBSOCKET_ENABLED: 'true'", overlay)
-        self.assertIn("AUTH_UNIX_SOCKET_PATH: /run/iot-auth/auth.sock", overlay)
-        self.assertIn('location = /v1/ws', template)
-        self.assertIn('auth_request /_p7_ws_auth;', template)
+        self.assertIn('default 0;', template)
+        ws_route = template.split('location = /v1/ws {', 1)[1].split('location /v1/', 1)[0]
+        self.assertIn('if ($ws_enabled = 0) { return 404; }', ws_route)
+        self.assertIn('auth_request /_p7_ws_auth;', ws_route)
         self.assertIn('proxy_pass http://auth_verifier/internal/auth/verify/ws;', template)
-        self.assertIn('proxy_set_header Sec-WebSocket-Protocol $http_sec_websocket_protocol;', template)
+        self.assertIn('proxy_set_header Sec-WebSocket-Protocol $http_sec_websocket_protocol;', ws_route)
         self.assertIn('unix:/run/iot-auth/auth.sock', template)
         self.assertIn('internal;', template)
         self.assertNotIn('/v1/telemetry/ws', template)
-        self.assertNotIn('/v1/telemetry/ws', default_nginx)
-        self.assertIn('location = /v1/ws {\n        return 404;', default_nginx)
-        self.assertNotIn('auth_request', default_nginx)
-        self.assertNotIn('proxy_pass http://backend_api;', template.split('location = /v1/ws', 1)[1].split('location /v1/', 1)[0].split('auth_request', 1)[0])
         for identity_header in ('X-User-ID', 'X-Authenticated-User', 'X-Role', 'X-Forwarded-User', 'X-Forwarded-Roles', 'Forwarded'):
-            self.assertIn(f'proxy_set_header {identity_header} "";', template)
+            self.assertIn(f'proxy_set_header {identity_header} "";', ws_route)
 
     def test_spike_is_opt_in_with_storage_and_private_auth_keys_only(self):
         with tempfile.TemporaryDirectory() as directory:

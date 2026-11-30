@@ -430,6 +430,34 @@ func addMediaRuntimeSettings(values map[string]string) {
 	values["SERVICE_ROLE_KEY"] = "fixture-service-token"
 }
 
+func TestWebSocketAuthSocketFallback(t *testing.T) {
+	const composeSocket = "/run/iot-auth/auth.sock"
+	values := validConfigValues()
+	values["WS_AUTH_UNIX_SOCKET_PATH"] = composeSocket
+	for _, tc := range []struct {
+		name, enabled, explicit, want string
+	}{
+		{"default off", "", "", ""},
+		{"compose on", "true", "", composeSocket},
+		{"explicit auth socket off", "false", "/run/explicit/auth.sock", "/run/explicit/auth.sock"},
+		{"explicit auth socket on", "true", "/run/explicit/auth.sock", "/run/explicit/auth.sock"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values["WEBSOCKET_ENABLED"] = tc.enabled
+			values["AUTH_UNIX_SOCKET_PATH"] = tc.explicit
+			cfg, err := Load(mapLookup(values))
+			if err != nil || cfg.AuthUnixSocketPath != tc.want {
+				t.Fatalf("auth socket = %q, err = %v; want %q", cfg.AuthUnixSocketPath, err, tc.want)
+			}
+		})
+	}
+	values["AUTH_UNIX_SOCKET_PATH"] = ""
+	values["WS_AUTH_UNIX_SOCKET_PATH"] = "relative.sock"
+	if _, err := Load(mapLookup(values)); err == nil {
+		t.Fatal("accepted relative WebSocket auth socket path")
+	}
+}
+
 func TestWebSocketLimitsDefaultsAndValidation(t *testing.T) {
 	cfg, err := Load(mapLookup(validConfigValues()))
 	if err != nil {

@@ -8,6 +8,7 @@ services:
       - "80:80"
     environment:
       - API_DOMAIN=${API_DOMAIN:-localhost}
+      - WEBSOCKET_ENABLED=${WEBSOCKET_ENABLED:-false}
       - MEDIA_UPLOAD_ENABLED=${MEDIA_UPLOAD_ENABLED:-false}
       - MEDIA_UPLOAD_ROUTE_KEY=${MEDIA_UPLOAD_ROUTE_KEY:-}
       - MEDIA_PLAYBACK_ENABLED=${MEDIA_PLAYBACK_ENABLED:-false}
@@ -15,7 +16,14 @@ services:
     volumes:
       - ./config/nginx/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
       - ./config/nginx/stage8-media-playback.conf.template:/etc/nginx/templates/stage8-media-playback.conf.template:ro
+      - ./config/nginx/17-configure-websocket.sh:/docker-entrypoint.d/17-configure-websocket.sh:ro
       - ./config/nginx/18-validate-playback-key.envsh:/docker-entrypoint.d/18-validate-playback-key.envsh:ro
+      - type: volume
+        source: auth_socket
+        target: /run/iot-auth
+        read_only: true
+        volume:
+          nocopy: true
     depends_on:
       - backend
       - supabase-envoy
@@ -310,11 +318,13 @@ services:
       dockerfile: Dockerfile
       target: backend
     user: "1883:1883"
+    group_add: ["101"] # Nginx worker group for the internal auth socket.
     cap_drop: [ ALL ]
     security_opt: [ no-new-privileges:true ]
     read_only: true
     tmpfs: [ "/tmp:rw,noexec,nosuid,size=1m,mode=0700,uid=1883,gid=1883" ]
     volumes:
+      - auth_socket:/run/iot-auth
       # Mount dedicated native store directory volume read-only for snapshot observation.
       - mosquitto_dynsec:/mosquitto/dynsec:ro
       # Backend verifies the broker with a public CA; never mount broker keys.
@@ -493,6 +503,7 @@ services:
       SUPABASE_JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       SUPABASE_JWT_MODE: ${SUPABASE_JWT_MODE:-hs256}
       AUTH_UNIX_SOCKET_PATH: ${AUTH_UNIX_SOCKET_PATH:-}
+      WS_AUTH_UNIX_SOCKET_PATH: /run/iot-auth/auth.sock
       SUPABASE_JWKS_URL: ${SUPABASE_JWKS_URL:-}
       SUPABASE_JWKS_CACHE_TTL: ${SUPABASE_JWKS_CACHE_TTL:-60s}
       SUPABASE_JWKS_HTTP_TIMEOUT: ${SUPABASE_JWKS_HTTP_TIMEOUT:-2s}
@@ -585,6 +596,7 @@ services:
       - http_tunnel
 
 volumes:
+  auth_socket:
   postgres_data:
   mosquitto_data:
   mosquitto_dynsec:

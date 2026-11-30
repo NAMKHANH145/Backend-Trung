@@ -320,7 +320,7 @@ class TestCISmokeJobs(unittest.TestCase):
             "jwt_cases": {c["label"]: c["status"] for c in jwt_http_cases()},
             "role_snapshot_comparisons": 10,
             "jwt_snapshot_comparisons": 6,
-            "cleanup_counts": {"container": 10, "network": 1, "volume": 3},
+            "cleanup_counts": {"container": 10, "network": 1, "volume": 4},
             "evidence": {},
         }
 
