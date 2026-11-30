@@ -1,11 +1,13 @@
 # Tài liệu Client — 04: Quy chuẩn Hợp đồng REST API (REST API Client Contract) trên Flutter Web
 
-**Cập nhật:** 2026-10-18
+**Cập nhật:** 2026-11-30
 **Dự án:** IoT Gateway–Server Platform (Đồ án 1 — ET3290)
 **Tài liệu tham chiếu:**
 - `AGENTS.md` (Mục 5, 6, 6.5, 10, 16, 18)
 - `docs/protocols/stage4-read-and-entity-api.md` (Đặc tả chi tiết protocol, request/response, validation và errors Stage 4)
 - [`../protocols/stage5-sensor-control-api.md`](../protocols/stage5-sensor-control-api.md) (REST control sampling, command polling và lỗi Stage 5)
+- [Hợp đồng danh sách và phát video Stage 8](../protocols/stage8-media-playback-api.md)
+- [WebSocket Telemetry v1](../protocols/websocket-v1.md)
 - `docs/backend/stage-4-history-and-twin-api.md` (Báo cáo kiến trúc và bàn giao Stage 4)
 - `docs/client/01_OVERVIEW_AND_ARCHITECTURE.md` (Kiến trúc tổng quan)
 - `docs/client/02_AUTHENTICATION_AND_SESSION.md` (Xác thực và Phiên làm việc)
@@ -60,22 +62,34 @@ Căn cứ hiện thực mã nguồn định tuyến tại `src/internal/httpserv
 | **Twin Mutation (NGSI-LD V1.9.1)** | `POST` | `/v1/digital-twins` | Bearer JWT (`authenticated`: Platform Admin cho Gateway; Platform Admin hoặc Gateway Owner cho Sensor) | `201 Created` / `200 OK` / `400` / `401` / `403` / `404` / `409` / `413` / `415` / `500` / `503` | Khởi tạo thực thể Digital Twin (create-or-exact-replay). `201 Created` kèm header `Location: /v1/digital-twins/<escaped_urn>` nếu tạo mới; `200 OK` nếu phát lại chính xác cùng thuộc tính (không có Location); `409 Conflict` nếu xung đột thuộc tính; `403` nếu không đủ quyền. Xem [Mục 5.4](#54-api-nhóm-stage-4-digital-twin-apis-chuẩn-hóa-theo-etsi-gs-cim-009-v191). |
 | **Twin Mutation (NGSI-LD V1.9.1)** | `PATCH` | `/v1/digital-twins/{entity_id}/attrs` | Bearer JWT (`authenticated`: Platform Admin cho Gateway; Platform Admin hoặc Gateway Owner cho Sensor) | `200 OK` / `400` / `401` / `403` / `404` / `413` / `415` / `500` / `503` | Cập nhật metadata thực thể qua normalized Property fragment. Gateway: `name` và `description` (xóa mô tả bằng `urn:ngsi-ld:null`); Sensor: `name` (bắt buộc, `unit` bất biến). No-op trả về `200 OK` giữ nguyên timestamp. Không cập nhật state hay gửi lệnh. Đường dẫn gốc `PATCH /v1/digital-twins/{entity_id}` bị từ chối 405. Xem [Mục 5.4](#54-api-nhóm-stage-4-digital-twin-apis-chuẩn-hóa-theo-etsi-gs-cim-009-v191). |
 | **Twin Temporal History (NGSI-LD V1.9.1)** | `GET` | `/v1/digital-twins/{entity_id}/temporal` | Bearer JWT (`authenticated`, thành viên trạm) | `200 OK` / `400` / `401` / `404` / `503` | Hợp nhất lịch sử telemetry và temporal history cho Sensor (`attrs=measurement` hoặc `attrs=sample_interval_us`). Yêu cầu `timerel=between`, `timeAt`, `endTimeAt` UTCZ. Raw trả về tuples `[val, observedAt]`; bucket với 9 duration chuẩn hóa trả về triples `[res, start, end]` cho các method (`avg,min,max,totalCount`); `totalCount` là số nguyên exact integer. Các route cũ `/v1/telemetry/history` và `/{id}/history` đã thu hồi 404. Xem [Mục 5.4](#54-api-nhóm-stage-4-digital-twin-apis-chuẩn-hóa-theo-etsi-gs-cim-009-v191). |
-| **Authenticated Stub** | `GET` | `/v1/ws` | Bearer JWT (`authenticated`) | `501 Not Implemented` | Khung định tuyến WebSocket thời gian thực (Giai đoạn 7). |
+| **Quyền hiện tại** | `GET` | `/v1/me/permissions` | JWT người dùng | `200` / `400` / `401` / `503` | Đọc cờ `is_platform_admin` của chính người gọi. Xem [§6.1](#61-quyền-nền-tảng-của-người-dùng-hiện-tại). |
+| **Admin tài khoản** | `POST`, `GET` | `/v1/admin/users` | JWT + Platform Admin | `201` (tạo) / `200` (danh sách) | [Admin contract §5](07_ADMIN_API_CLIENT_CONTRACT.md). |
+| **Admin tài khoản** | `PATCH` | `/v1/admin/users/{user_id}` | JWT + Platform Admin | `200` | Đổi tên hiển thị hoặc vai trò nền tảng. |
+| **Admin thành viên** | `PUT`, `DELETE` | `/v1/admin/gateways/{gateway_id}/users/{user_id}` | JWT + Platform Admin | `200` (gán) / `204` (thu hồi) | Gán hoặc thu hồi `operator`/`viewer`. |
+| **Admin chủ sở hữu** | `PUT` | `/v1/admin/gateways/{gateway_id}/owner` | JWT + Platform Admin | `200` | Chuyển quyền sở hữu trạm. |
+| **Admin quan sát** | `GET` | `/v1/admin/metrics` | JWT + Platform Admin | `200` / `401` / `403` / `404` / `503` | Snapshot vận hành; [Admin contract](07_ADMIN_API_CLIENT_CONTRACT.md#14-chỉ-số-vận-hành). |
+| **Điều khiển Sensor** | `PATCH` | `/v1/digital-twins/{entity_id}/desired-state` | JWT + `owner`/`operator` | `202` / `200` | Gửi intent thay đổi tần số. Xem [§6.2](#62-điều-khiển-sensor-và-tra-cứu-lệnh-stage-56). |
+| **Danh sách lệnh** | `GET` | `/v1/digital-twins/{entity_id}/commands` | JWT + membership | `200` | Danh sách có phân trang. |
+| **Chi tiết lệnh** | `GET` | `/v1/digital-twins/{entity_id}/commands/{command_id}` | JWT + membership | `200` | Theo dõi vòng đời lệnh qua REST polling. |
+| **Hủy lệnh** | `POST` | `/v1/digital-twins/{entity_id}/commands/{command_id}/cancel` | JWT + `owner`/`operator` | `200` / `404` / `409` | Hủy an toàn khi đủ điều kiện; chỉ đăng ký khi Stage 6 bật. |
+| **Danh sách video** | `GET` | `/v1/gateways/{gateway_id}/media` | JWT + membership | `200` / `400` / `401` / `404` / `503` | Clip được quản lý, đã sẵn sàng; [§6.3](#63-danh-sách-và-phát-video-stage-8). |
+| **Cấp URL phát** | `POST` | `/v1/gateways/{gateway_id}/media/{media_id}/playback-url` | JWT + membership | `200` / `400` / `401` / `404` / `502` / `503` | Cấp URL ký ngắn hạn; không truyền byte video. |
+| **WebSocket telemetry** | `GET` + Upgrade | `/v1/ws` | JWT trong subprotocol trên browser | `101` khi tăng cấp | Opt-in ở backend và reverse proxy. Xem [tích hợp Stage 7](08_API_INTEGRATION_AND_STATE_HANDLING.md#websocket-telemetry-stage-7). |
 
 ### 1.3. Ranh giới phủ định rõ ràng (Explicit Negative Boundaries)
 
 Để tránh các giả định sai lầm khi lập trình ứng dụng Client, hệ thống xác định rõ các ranh giới phủ định sau trong Go Backend:
 1. **Tuyệt đối KHÔNG CÓ route đọc lẻ 1 Gateway (`GET /v1/gateways/{gateway_id}`):** Go router không cung cấp endpoint này. Ứng dụng Client lấy thông tin chi tiết của trạm thông qua danh sách trả về từ `GET /v1/gateways` hoặc chi tiết Digital Twin `GET /v1/digital-twins/urn:ngsi-ld:Gateway:<gateway_id>`.
 2. **Tuyệt đối KHÔNG CÓ route đọc lẻ 1 Sensor (`GET /v1/gateways/{gateway_id}/sensors/{sensor_id}`):** Go router không cung cấp endpoint này. Thông tin toàn bộ cảm biến của trạm được trả về đầy đủ qua `GET /v1/gateways/{gateway_id}/sensors` hoặc chi tiết Digital Twin `GET /v1/digital-twins/urn:ngsi-ld:Sensor:<gateway_id>:<sensor_id>`.
-3. **Tuyệt đối KHÔNG CÓ route CRUD người dùng hay quản lý thành viên `user_gateways` trên Go API:** Theo chính sách quản trị tập trung (`AGENTS.md` mục 6.5), việc tạo tài khoản người dùng và gán phân quyền thành viên trạm do Platform Admin thực hiện trực tiếp thông qua công cụ quản trị Supabase / SQL, không qua Go REST API.
+3. **Quản trị tập trung, API có phạm vi giới hạn:** Platform Admin có sáu route tạo/đọc/cập nhật tài khoản và quản lý thành viên như [tài liệu 07](07_ADMIN_API_CLIENT_CONTRACT.md). Không có Go API xóa tài khoản Auth hay tự đăng ký công khai.
 4. **Ranh giới endpoint cấu hình cảm biến của Gateway Owner (`PUT /v1/gateways/{gateway_id}/sensors/{sensor_id}`):** Đây là thao tác tạo mới hoặc phát lại chính xác (create-or-exact-replay) dành riêng cho vai trò `owner` của trạm cha. Tuyệt đối **KHÔNG PHẢI** là API cập nhật cấu hình cảm biến (không hỗ trợ thay đổi `name` hay `unit` đã tạo, vi phạm sẽ nhận `409 Conflict`), **KHÔNG PHẢI** API cấu hình thiết bị lâu bền (`desired_state`), và **KHÔNG PHẢI** lệnh điều khiển thiết bị (device commands).
 5. **Ranh giới chuyển đổi giao diện ETSI GS CIM 009 V1.9.1 (5 Endpoint Profile vs 4 Route Cũ bị Thu hồi):**
    - Sau chuyển đổi V1.9.1, Go Backend đã thu hồi hoàn toàn 4 route cũ: `GET /v1/telemetry/history` (404), `GET /v1/digital-twins/{entity_id}/state` (404), `GET /v1/digital-twins/{entity_id}/history` (404), và `PATCH /v1/digital-twins/{entity_id}` (405). Client gọi vào các path cũ này sẽ nhận mã lỗi tương ứng, không có chuyển hướng hay alias ngầm định.
    - Nhóm 5 endpoint Digital Twin hiện hành bao gồm: List (`GET /v1/digital-twins`), Create/Replay (`POST /v1/digital-twins`), Detail/State View (`GET /v1/digital-twins/{entity_id}`), Patch Attributes (`PATCH /v1/digital-twins/{entity_id}/attrs`), và Temporal History (`GET /v1/digital-twins/{entity_id}/temporal`).
 6. **Ranh giới tính năng Stage 4 và Stage 5:**
-   - Kênh truyền thời gian thực WebSocket (`GET /v1/ws`) hiện trả về `501 Not Implemented` (thuộc Giai đoạn 7).
+   - WebSocket có contract riêng; Go trả `501` cho JWT hợp lệ khi tắt, còn Nginx mặc định chặn `/v1/ws` với `404`.
    - Điều khiển desired-state lấy mẫu Sensor đã có contract REST Stage 5; xem [Sensor Control API](../protocols/stage5-sensor-control-api.md). Chỉ `owner`/`operator` đổi sampling, `viewer` chỉ đọc; quyền metadata/provisioning không được mở rộng theo quyền này.
-   - Tải lên/đọc tập tin media qua Supabase Storage chưa khả dụng (thuộc Giai đoạn 8).
+   - Flutter Web đọc danh sách và xin URL phát video khi Stage 8 được bật. Gateway xin grant tải lên qua MQTT và gửi signed PUT; không có `POST /v1/media/upload-url` cho Flutter.
    - Thao tác `PATCH /v1/digital-twins/{entity_id}/attrs` chỉ cập nhật metadata (`name`, `description`), tuyệt đối **KHÔNG** cập nhật trạng thái `desired_state` hay `reported_state`, và **KHÔNG** phát sinh lệnh điều khiển thiết bị.
    - Platform Admin không có tư cách thành viên trạm sẽ bị từ chối `404 Not Found` khi đọc dữ liệu nghiệp vụ (detail, state view, temporal history) của Gateway/Sensor. Admin chỉ được phép thực hiện các thao tác quản trị nền tảng hoặc mutation metadata khi có quyền.
    - Vai trò `operator` và `viewer` vẫn chỉ đọc trên mọi Stage 4 mutation. Riêng Stage 5 operator được phép PATCH desired sampling của Sensor đã provision; viewer không được ghi. Không coi đó là quyền sửa `/attrs`.
@@ -150,7 +164,7 @@ Mỗi request gửi tới các endpoint nghiệp vụ `/v1/*` bắt buộc phả
 
 | Header | Giá trị mẫu | Bắt buộc | Mục đích |
 |---|---|:---:|---|
-| `Authorization` | `Bearer <access_token>` | **Có** | Chứa JWT do Supabase Auth cấp khi đăng nhập. Backend xác minh chữ ký tại chỗ (Local HS256). |
+| `Authorization` | `Bearer <access_token>` | **Có** cho API nghiệp vụ được bảo vệ | JWT do Supabase Auth cấp. Go xác minh theo chế độ HS256 hoặc RS256/JWKS đã cấu hình. |
 | `Accept` | `application/json` | Khuyến nghị | Go handler không bắt buộc header này; client nên yêu cầu JSON. |
 | `X-Request-ID` | `c4b1e6e0-2495-4e3a-97a6-6f8d38e21a41` | Khuyến nghị | Mã định danh log-safe (1-128 ký tự ASCII) phục vụ truy vết lỗi phân tán (Distributed Tracing). Backend sinh UUIDv4 ngẫu nhiên nếu thiếu hoặc không hợp lệ. |
 
@@ -256,7 +270,7 @@ Hệ thống quy định danh mục mã lỗi chuẩn hóa và an toàn như sau
 | HTTP Status | Error `code` | Error `message` chuẩn | Tình huống kích hoạt phía Server | Hướng xử lý phía Client |
 |---|---|---|---|---|
 | **400 Bad Request** | `invalid_request` | `invalid request` | - Cố tình gửi query param `user_id` (chống mạo danh IDOR).<br>- Path param `gateway_id` sai định dạng regex hoặc dùng tên dành riêng (`backend_service`).<br>- Tham số thời gian sai định dạng RFC3339, thiếu timezone rõ ràng, hoặc `to <= from`.<br>- Vượt giới hạn thời gian tối đa (`HISTORY_MAX_RANGE`, mặc định 30 ngày) hoặc khoảng raw (`HISTORY_RAW_WINDOW`, mặc định 1 giờ).<br>- Độ phân giải bucket không nằm trong allowlist 9 mức (`raw_resolution_required`, `invalid_resolution`).<br>- Khoảng thời gian yêu cầu tạo ra quá nhiều bucket vượt `max_points` (`resolution_too_fine`).<br>- Truy vấn raw vượt quá hạn mức điểm dữ liệu (`raw_limit_exceeded`).<br>- Selector thuộc tính không hợp lệ (chỉ hỗ trợ `value` và `sample_interval_us` cho Sensor).<br>- URN sai cú pháp, URN bị double-encode, hoặc loại thực thể không được hỗ trợ.<br>- Keyset cursor sai quy chuẩn base64url hoặc không giải mã được.<br>- Body JSON sai cú pháp, chứa trường lạ, hoặc gửi query parameter trên mutation endpoint. | Sửa logic client, chuẩn hóa định dạng tham số, kiểm tra URL-encode một lần duy nhất. |
-| **401 Unauthorized** | `unauthorized` | `authentication required` | - Lỗi định danh (Identity failure): Thiếu header `Authorization`.<br>- Header không đúng scheme `Bearer <token>`.<br>- Token hết hạn, sai chữ ký HS256, hoặc sai `role`/`aud`.<br>*(Server luôn đính kèm header `WWW-Authenticate: Bearer`)*. | Xóa session, kích hoạt luồng Refresh Token (`auth.refreshSession()`) hoặc điều hướng người dùng về màn hình Đăng nhập. |
+| **401 Unauthorized** | `unauthorized` | `authentication required` | Thiếu header Bearer; JWT hết hạn, sai chữ ký theo chế độ hiện hành, hoặc claim không hợp lệ. | Refresh phiên theo [tài liệu Auth](02_AUTHENTICATION_AND_SESSION.md); nếu không phục hồi được thì trở về màn hình đăng nhập. |
 | **403 Forbidden** | `forbidden` | `insufficient permissions` | - Người dùng không có quyền Quản trị viên trong bảng `platform_admins` khi gọi `/v1/admin/*` hoặc `POST /v1/digital-twins` (loại Gateway).<br>- Người dùng có vai trò `operator` hoặc `viewer` cố tình gọi các thao tác mutation (`POST /v1/digital-twins`, `PATCH /v1/digital-twins/{entity_id}`).<br>- Gateway Owner hoặc bất kỳ ai không phải Platform Admin cố tình gọi `PATCH` trên Gateway cha (trả về `403 Forbidden`). | Hiển thị thông báo tài khoản không có quyền thực hiện thao tác; ẩn hoặc vô hiệu hóa các nút chức năng trên giao diện. |
 | **404 Not Found** | `not_found` | `resource not found` | - `gateway_id`, `sensor_id` hoặc `entity_id` không tồn tại trong hệ thống.<br>- Người dùng **không có quyền thành viên** trên tài nguyên yêu cầu (foreign read/mutation, áp dụng cả với Platform Admin khi đọc dữ liệu nghiệp vụ).<br>- Non-member cố tình `PATCH` Sensor (trả về 404 anti-enumeration).<br>- Gọi sai đường dẫn URL không tồn tại (NoRoute). | Hiển thị thông báo không tìm thấy tài nguyên. Tuyệt đối không suy diễn tài nguyên có tồn tại hay không. |
 | **405 Method Not Allowed** | `method_not_allowed` | `method not allowed` | - Gọi sai HTTP Method trên endpoint hợp lệ (ví dụ gọi `POST /v1/gateways`). `router.HandleMethodNotAllowed = true`. | Kiểm tra lại phương thức HTTP trong mã nguồn Client. |
@@ -264,7 +278,7 @@ Hệ thống quy định danh mục mã lỗi chuẩn hóa và an toàn như sau
 | **413 Request Entity Too Large** | `payload_too_large` | `payload too large` | - Kích thước body gửi lên vượt quá hạn mức tối đa cho phép (`AdminMaxBodyBytes`, mặc định 64KB). | Kiểm tra và thu gọn payload trước khi gửi. |
 | **415 Unsupported Media Type** | `unsupported_media_type` | `unsupported media type` | - Thiếu hoặc sai header `Content-Type: application/json` khi gửi mutation request có body. | Đảm bảo luôn gửi đúng header `Content-Type: application/json`. |
 | **500 Internal Server Error** | `internal_error` | `internal server error` | - Lỗi máy chủ nội bộ không lường trước (lỗi đọc kết quả SQL, database query fail, panic được khôi phục bởi Recovery middleware). | Hiển thị thông báo sự cố hệ thống và ghi nhận `request_id` để hỗ trợ kỹ thuật tra cứu nhật ký. |
-| **501 Not Implemented** | `not_implemented` | `endpoint not implemented` | - Gọi vào WebSocket stub (`/v1/ws`) chưa mở nghiệp vụ. | Không gọi endpoint này cho đến Giai đoạn 7. |
+| **501 Not Implemented** | `not_implemented` | `endpoint not implemented` | Go nhận request `/v1/ws` có Bearer JWT hợp lệ trong khi WebSocket tắt. | Dùng REST khi môi trường chưa bật WebSocket. |
 | **503 Service Unavailable** | `service_unavailable` | `service unavailable` | - Lỗi phụ thuộc hạ tầng (Dependency failure):<br>+ Thao tác truy vấn hoặc giải quyết quyền vượt quá thời hạn cho phép (`AuthorizationTimeout` hoặc timeout đọc dữ liệu) hoặc context bị hủy.<br>+ Cơ sở dữ liệu tạm thời gián đoạn khi ping kiểm tra readiness (`GET /readyz`).<br>+ Lỗi commit/network không chắc chắn: **tuyệt đối không suy đoán là thành công** khi gặp lỗi 503. | Hiển thị thông báo máy chủ tạm thời bận hoặc đang bảo trì, cho phép người dùng bấm "Thử lại" (Retry). |
 
 > **LƯU Ý VỀ TÍNH BẢO MẬT CỦA MÃ LỖI 404 (Anti-Enumeration & Foreign Read):**
@@ -788,33 +802,73 @@ Sau khi hoàn thành kế hoạch chuyển đổi giao diện theo chuẩn **ETS
 
 ---
 
-## 6. Danh sách Tính năng và API tương lai chưa khả dụng (Future Features Unavailable)
+## 6. Quyền nền tảng, điều khiển Sensor và phát video
 
-Hệ thống tuân thủ nghiêm ngặt lộ trình phát triển phân tầng kiến trúc (`Backend_summary_plan.md` và `AGENTS.md`). Năm endpoint Digital Twin Stage 4 chuẩn hóa theo ETSI GS CIM 009 V1.9.1 (danh sách thực thể, tạo thực thể, chi tiết/trạng thái phẳng, cập nhật metadata attrs, và lịch sử chuỗi thời gian temporal) đã hoàn thành và hoạt động. Các tính năng dưới đây thuộc về các giai đoạn sau:
+### 6.1. Quyền nền tảng của người dùng hiện tại
 
-| Endpoint / Nhóm tính năng | Method | Trạng thái hiện tại | Kế hoạch triển khai & Ghi chú |
-|---|:---:|:---:|---|
-| `/v1/ws` | `GET` | Opt-in `WEBSOCKET_ENABLED=true` (mặc định tắt / stub `501`) | Kênh truyền dữ liệu viễn trắc thời gian thực WebSocket (Giai đoạn 7). Khi tắt trả về 501. Command status không dùng WebSocket mà tra cứu qua REST polling. |
-| **Sensor Desired State & Commands** | `PATCH /v1/digital-twins/{entity_id}/desired-state`<br>`GET /v1/digital-twins/{entity_id}/commands`<br>`GET /v1/digital-twins/{entity_id}/commands/{command_id}`<br>`POST /v1/digital-twins/{entity_id}/commands/{command_id}/cancel` | **Đã hoàn thành P3 & Stage 6 R0–R8** (`STAGE5_ENABLED=false`, `STAGE6_ENABLED=false` mặc định) | Điều khiển tần số lấy mẫu Sensor (`0 < Hz <= 100`) cho `owner`/`operator`. Trả về `202 Accepted` kèm `command_id` hoặc `200 OK` (no-op unchanged). Tra cứu trạng thái lệnh qua polling (`pending` → `published` → `acknowledged` → `succeeded`/`failed`/`timeout`/`cancelled`).<br>- `acknowledged`: Gateway đã lưu receipt bền vững trước khi apply, **chưa phải xác nhận áp dụng thành công**.<br>- Endpoint `POST .../cancel` (body rỗng): Hủy an toàn trước khi lệnh được cấp quyền dispatch. Trả về `200 OK` (kể cả gọi lặp idempotent); trả về `409 Conflict` (`command_not_cancellable`) nếu lệnh đã được reserve/dispatch hoặc đã terminal. Không có remote abort qua MQTT.<br>- Cấu hình xác nhận nằm tại `reported.configuration`, tách biệt với quan trắc viễn trắc. |
-| **State Reconciliation & Retry Resilience** | Worker nền | **Đã hoàn thành trong mã nguồn backend (Giai đoạn 6)** (`STAGE6_ENABLED=false`, `GATEWAY_STAGE6_ENABLED=false` mặc định) | Worker đối soát hội tụ trạng thái mong muốn và thực tế sau reconnect. Đọc cấu hình Gateway qua `configuration_query` / `configuration_snapshot`. Nếu sai lệch và thỏa mãn điều kiện phục hồi (chưa bị hủy, còn budget <= 1), tự động sinh successor command với `command_id` mới, `desired_version` tăng 1, cùng thông số lấy mẫu mong muốn. Lệnh cũ hết hạn giữ nguyên `timeout` (terminal). Nếu bị chặn (cancel block hoặc hết ngân sách), hiển thị `reconcile_blocked: true` và `current_reconciliation.decision` cho người dùng biết để gửi intent mới. |
-| **Media Upload & Read URLs** | `POST` / `GET` | **Chưa khả dụng** | Tạo signed upload URL và đọc ảnh từ private Supabase Storage qua Go REST API (Giai đoạn 8). |
+`GET /v1/me/permissions` dùng `Authorization: Bearer <USER_JWT>`, không gửi body hoặc `user_id`. Backend lấy ID từ JWT và đọc quyền hiện tại trong DB. Phản hồi luôn có `Cache-Control: no-store` và `Pragma: no-cache`:
 
-#### Payload phản hồi chuẩn khi gọi vào WebSocket stub `501`:
-```http
-HTTP/1.1 501 Not Implemented
-Content-Type: application/json; charset=utf-8
-X-Request-ID: f47ac10b-58cc-4372-a567-0e02b2c3d479
+| HTTP | Phản hồi / xử lý |
+|---|---|
+| `200` | `{"is_platform_admin":true}` hoặc `false`. Dùng để hiển thị menu quản trị; server vẫn kiểm quyền trên mọi admin request. Không suy ra quyền thành viên Gateway từ cờ này. |
+| `400 invalid_request` | Có `user_id` trong query hoặc body không rỗng. |
+| `401 unauthorized` | JWT thiếu/sai/hết hạn. Áp dụng quy trình xử lý phiên. |
+| `503 service_unavailable` | Không kiểm được quyền. Ẩn hoặc khóa chức năng admin và cho tải lại; không biến lỗi này thành kết luận người dùng đã bị hạ quyền. |
 
-{
-  "error": {
-    "code": "not_implemented",
-    "message": "endpoint not implemented",
-    "request_id": "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+### 6.2. Điều khiển Sensor và tra cứu lệnh Stage 5–6
+
+Các route dưới đây nhận Bearer JWT, dùng `{entity_id}` là URN Sensor đã provision `urn:ngsi-ld:Sensor:<gateway_id>:<sensor_id>` (encode **một lần** trong URL). `owner`/`operator` được PATCH/cancel; `viewer` chỉ đọc lệnh. Platform Admin không tự bypass membership. Gửi `Accept: application/json`. Cờ Stage 5 và 6 mặc định tắt; tổng thể [Stage 6 vẫn PARTIAL](../backend/stage-6-control-resilience.md) dù các route chức năng đã có.
+
+| Phương thức và endpoint | Request | Thành công |
+|---|---|---|
+| `PATCH /v1/digital-twins/{entity_id}/desired-state` | Không query; `Content-Type: application/json`, một `Idempotency-Key` (1–128 ký tự ASCII in được); chỉ body `{"frequency_hz":1.5,"expected_desired_version":"12"}`. | `202`: `status:"pending"`, `command_id`, `status_url`, `expires_at` và `Location` tới chi tiết lệnh. `200`: `status:"unchanged"`, `command_id:null`, không có `Location`. Cả hai trả `entity_id`, `requested_frequency_hz`, `effective_frequency_hz`, `sample_interval_us`, `desired_version`. |
+| `GET /v1/digital-twins/{entity_id}/commands` | `limit` từ 1–100 (mặc định 20), `cursor` opaque lấy qua `Link`. | `200 {"commands":[...]}`; nếu còn trang, follow `Link` `rel="next"`. |
+| `GET /v1/digital-twins/{entity_id}/commands/{command_id}` | Không query. | `200` với một command DTO. |
+| `POST /v1/digital-twins/{entity_id}/commands/{command_id}/cancel` | Không query, **body rỗng** (kể cả `{}` cũng không hợp lệ), không cần `Idempotency-Key`. Nếu gửi `Content-Type` thì dùng `application/json`. | `200` gồm `entity_id`, `command_id`, `status:"cancelled"`, `desired_version`, `cancelled_at`, `status_url`. Gọi lại khi vẫn có quyền trả cùng kết quả. Không rollback state, không gửi lệnh dừng xuống Gateway. |
+
+`frequency_hz` là số JSON thập phân, `0 < Hz <= 100`; khoảng lấy mẫu sau làm tròn `1.000.000 / Hz` theo half-up phải nằm trong `[10.000, 2^53]` µs. `expected_desired_version` và `desired_version` là **chuỗi JSON**; lấy version mới từ Twin detail `?format=simplified`. Khi chưa biết PATCH đã commit, retry cùng body và key; intent mới lấy version hiện hành và dùng key mới.
+
+| HTTP | Trường hợp |
+|---|---|
+| `400` | `invalid_request` (path/query/body/key sai), `frequency_not_representable`, hoặc `unsupported_command_target`. |
+| `401` / `403` / `404` | JWT không hợp lệ / thành viên `viewer` gọi ghi / tài nguyên không tồn tại hoặc không thuộc phạm vi thành viên. Khi `STAGE6_ENABLED=false`, cancel không được đăng ký và trả `404`. |
+| `406` / `413` / `415` | `Accept` không nhận JSON / PATCH vượt giới hạn body / `Content-Type` không được hỗ trợ. |
+| `409` | `desired_version_conflict`, `idempotency_conflict`, `command_in_progress`, `desired_version_overflow`; cancel dùng `command_not_cancellable` nếu quá hạn, đã được reserve/dispatch, đã terminal khác `cancelled` hoặc không có lịch sử dispatch đủ tin cậy. |
+| `500` / `503` | Lỗi nội bộ / lỗi hoặc timeout phụ thuộc, commit chưa rõ, hoặc ba route Stage 5 bị tắt (`STAGE5_ENABLED=false`, với caller đã xác thực). Sau cancel bất định, đọc chi tiết hoặc lặp lại cancel; không tạo intent mới để bù tự động. |
+
+Command DTO có `command_id`, `entity_id`, `status`, `issued_at`, `expires_at`; có thể có `desired_version`, `parameters.sample_interval_us`, `completed_at`, `error_code`, `error_message`, `result` và `legacy`. Các trường nullable Stage 6 gồm `cancelled_at`, `attempt_count`, `acknowledged_at`, `retry_stop_reason`, `origin`, `root_command_id`, `parent_command_id`, `reconcile_blocked`, `root_reconcile_blocked`, `root_auto_successors_used`. `null` ở `attempt_count` nghĩa là không biết lịch sử, không phải `0`. `current_reconciliation` là thông tin **Sensor hiện tại**, chỉ có thể xuất hiện trên command có version hiện hành (gồm `desired_version`, `decision` và `last_reconciled_at` nếu có).
+
+`pending` = intent đã commit; `published` = broker PUBACK; với Stage 6, `acknowledged` = Gateway đã lưu receipt trước khi apply. Poll đến `succeeded`, `failed`, `timeout` hoặc `cancelled`. Chỉ `succeeded` xác nhận áp dụng; đọc `reported_state.configuration` trong state view để hiển thị cấu hình xác nhận. Nếu reconciliation sinh successor thì lệnh đó có ID/version mới; lệnh cũ vẫn terminal. Xem [ví dụ đầy đủ và quy tắc đối soát](../protocols/stage5-sensor-control-api.md).
+
+### 6.3. Danh sách và phát video Stage 8
+
+Hai API dưới đây dùng **origin API**, Bearer JWT người dùng và membership hiện hành (`owner`, `operator`, `viewer`); đều trả `Cache-Control: no-store`. `MEDIA_PLAYBACK_ENABLED` mặc định `false`: khi tắt cả hai trả `404` trước xác thực. Cờ upload của Gateway độc lập. Các ID path phải hợp lệ; `media_id` là UUID canonical chữ thường, khác UUID rỗng.
+
+**`GET /v1/gateways/{gateway_id}/media`** chỉ nhận `limit` (1–100, mặc định 50) và `cursor` opaque theo Gateway, mỗi tham số tối đa một lần và không rỗng. `200` trả root JSON array, không bọc `items`, không trả URL/token; rỗng hợp lệ trả `[]`. Chỉ lấy video `managed=true` và `ready`, sắp xếp theo `captured_at DESC, media_id DESC`; tải tiếp qua `Link: <...>; rel="next"` khi có.
+
+```json
+[
+  {
+    "media_id": "01234567-89ab-cdef-0123-456789abcdef",
+    "file_name": "01234567-89ab-cdef-0123-456789abcdef.mp4",
+    "captured_at": "2026-11-23T15:20:00.123456Z",
+    "ready_at": "2026-11-23T15:20:05Z",
+    "size_bytes": 1200000
   }
-}
+]
 ```
 
-**Khuyến cáo nghiêm ngặt cho Client:** Lập trình viên Client tuyệt đối không phát triển các màn hình gọi vào các endpoint chưa khả dụng trên cho đến khi có thông báo bàn giao chính thức từ đội ngũ Backend.
+Hai timestamp là UTC RFC3339, có thể có phần giây lẻ; `size_bytes` là số nguyên về kích thước thực. **`POST /v1/gateways/{gateway_id}/media/{media_id}/playback-url`** gọi với body rỗng; `200` trả `{"url":"https://video.example.com/storage/v1/object/sign/media-video/<media_id>.mp4?token=<signed_token>","expires_at":"2026-11-23T15:30:00Z"}`. Ưu tiên thời điểm `expires_at` thay vì tự cộng TTL mặc định khoảng 120 giây.
+
+| HTTP | API nghiệp vụ media |
+|---|---|
+| `400 invalid_request` | ID sai hoặc query danh sách sai, kể cả cursor thuộc Gateway khác. |
+| `401 unauthorized` | Thiếu/sai/hết hạn JWT. |
+| `404 not_found` | Tính năng tắt, Gateway không tồn tại hoặc không có membership; khi xin grant còn bao gồm clip không tồn tại, sai Gateway, chưa `ready` hoặc không được quản lý. Admin không có membership cũng nhận 404. |
+| `502 bad_gateway` | Chỉ ở POST: metadata đường dẫn bất nhất hoặc phản hồi signer không hợp lệ. |
+| `503 service_unavailable` | Không truy cập được DB hoặc signer tạm thời không khả dụng (POST). |
+
+**`GET <url>`** dùng chính URL ký trên **origin playback**, không gửi JWT người dùng hoặc `apikey`. GET toàn bộ trả `200`; `Range` hợp lệ trả `206` với `Content-Range`; ngoài kích thước file trả `416` (không phụ thuộc có `Content-Range` trên lỗi). `HEAD` và các phương thức khác trên tuyến playback bị từ chối (`405` khi tuyến bật); signed GET trên origin API bị chặn (`404`). Trên đúng tuyến, query ký thiếu/sai dạng trả `400`; token hết hạn bị Storage từ chối, không dựa vào một mã 4xx duy nhất để nhận biết. URL đã cấp có thể còn đọc được đến khi hết hạn dù membership đã bị thu hồi. Xem [luồng phục hồi player](08_API_INTEGRATION_AND_STATE_HANDLING.md#phát-video-stage-8), [hợp đồng Stage 8](../protocols/stage8-media-playback-api.md) và [bằng chứng GET/Range](../backend/stage-8-part2-local-handoff.md).
 
 ---
 
@@ -1571,7 +1625,7 @@ Lập trình viên Client cần đối soát kỹ các trường hợp kiểm th
 | **9** | Truyền `gateway_id` chứa ký tự đặc biệt như dấu cách hoặc tiếng Việt có dấu. | `HTTP 400 Bad Request`, code `invalid_request`. | Client kiểm tra regex trước khi gửi; hiển thị thông báo lỗi định dạng ngay trên giao diện. |
 | **10** | Tắt Nginx hoặc mất mạng khi Web client đang chạy. | Trình duyệt ném lỗi `"XMLHttpRequest error"` hoặc `"Failed to fetch"`, `response == null`. | Bắt `NetworkException`, hiển thị cảnh báo: *"Không thể kết nối đến máy chủ hoặc request bị chặn bởi chính sách CORS của trình duyệt"*. |
 | **11** | Nhấn F5 / Ctrl+R làm mới trang trên trình duyệt Web. | Phiên đăng nhập được phục hồi từ Web Storage, gửi request với token mới. | Dữ liệu danh sách trạm được nạp lại bình thường, không bị văng đăng nhập hay lỗi routing. |
-| **12** | Gọi vào WebSocket stub chưa mở nghiệp vụ (`GET /v1/ws`). | `HTTP 501 Not Implemented`, code `not_implemented`, message `endpoint not implemented`. | Không crash ứng dụng, hiển thị thông báo tính năng thời gian thực đang phát triển (Giai đoạn 7). |
+| **12** | Dùng môi trường tắt WebSocket. | Nginx mặc định `404`; gọi Go trực tiếp với Bearer JWT hợp lệ nhận `501 not_implemented`. | Dùng REST và không reconnect liên tục. |
 | **13** | Người dùng thông thường cố truy cập endpoint quản trị (`/v1/admin/*`). | `HTTP 403 Forbidden`, code `forbidden`, message `insufficient permissions`. | Bắt `ForbiddenException`, thông báo không đủ quyền quản trị viên nền tảng và điều hướng về trang chủ. |
 | **14** | Chủ sở hữu (`owner`) khởi tạo Sensor mới hợp lệ (`PUT /v1/gateways/{gateway_id}/sensors/{sensor_id}`). | `HTTP 201 Created`, trả về thông tin Sensor kèm `entity_id` dạng `urn:ngsi-ld:Sensor:<gw>:<sensor>` và `created_at`. Header `Cache-Control: no-store`, `Pragma: no-cache`. | Cập nhật danh sách cảm biến hiển thị trên giao diện, hiển thị thông báo tạo thành công. |
 | **15** | Chủ sở hữu phát lại chính xác Sensor đã tồn tại với cùng `name` và `unit` (Exact Replay). | `HTTP 200 OK`, trả về thông tin Sensor nguyên bản, giữ nguyên `created_at` ban đầu. | Xử lý idempotent an toàn, coi như thao tác thành công mà không báo lỗi xung đột. |
@@ -1593,7 +1647,7 @@ Lập trình viên Client cần đối soát kỹ các trường hợp kiểm th
 ## 9. Tài liệu liên quan và Bước tiếp theo
 
 1. **Hợp đồng API Quản trị nền tảng (Admin API Contract):**
-   Đặc tả chi tiết 7 endpoint dành cho Platform Admin (danh mục kiểm kê Gateway, khởi tạo Gateway/Sensor và quản lý vòng đời chứng chỉ MQTT, kèm ngoại lệ rào chắn reset fail-closed), cấu trúc header `Idempotency-Key`, hạn mức body (`AdminMaxBodyBytes`), và danh mục mã lỗi chuyên sâu (400, 401, 403, 409, 413, 415, 500, 503):
+   Đặc tả API kiểm kê, provisioning, MQTT credential, tài khoản, membership và metrics:
    -> Xem [`docs/client/07_ADMIN_API_CLIENT_CONTRACT.md`](07_ADMIN_API_CLIENT_CONTRACT.md).
 
 2. **Quy chuẩn Tích hợp và Quản lý trạng thái giao diện (UI State Handling):**

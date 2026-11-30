@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -65,6 +66,7 @@ run flags:
   --measure-capacity N    explicit measurement capacity (defaults to --batches)
   --ignore-first-valid-acks N  test fault: ignore up to 10 valid pending-row ACKs
   --stop-after-ignored-ack     cooperatively stop after the first ignored ACK (requires finite --batches and N > 0)
+  --test-media-case CASE        test-only: declared-over-cap or storage-cap-plus-one
 `
 
 // simTransport is the transport surface the run lifecycle composes. It is the
@@ -77,11 +79,30 @@ type simTransport interface {
 	Stop(ctx context.Context) error
 }
 
+type simMediaWorker interface {
+	gatewaysim.MediaAdmitter
+	SetPublisher(publisher gatewaysim.MediaPublisher)
+	Start(ctx context.Context)
+	Stop(ctx context.Context) error
+}
+
 // buildTransport creates the MQTT transport. It is a package-level seam so the
 // full run lifecycle can be exercised by a test through a small fake transport
 // without a broker. It is never nil in production.
-var buildTransport = func(cfg gatewaysim.Config, admit gatewaysim.ACKAdmitter) (simTransport, error) {
-	return gatewaysim.NewTransport(gatewaysim.TransportOptionsFromConfig(cfg), admit)
+var buildTransport = func(cfg gatewaysim.Config, admit gatewaysim.ACKAdmitter, media gatewaysim.MediaAdmitter) (simTransport, error) {
+	return gatewaysim.NewTransport(transportOptions(cfg, media), admit)
+}
+
+var buildMediaWorker = func(opts gatewaysim.MediaWorkerOptions) (simMediaWorker, error) {
+	return gatewaysim.NewMediaWorker(opts)
+}
+
+func transportOptions(cfg gatewaysim.Config, media gatewaysim.MediaAdmitter) gatewaysim.TransportOptions {
+	opts := gatewaysim.TransportOptionsFromConfig(cfg)
+	if cfg.MediaUpload.Enabled {
+		opts.MediaEnabled, opts.MediaInbox = true, media
+	}
+	return opts
 }
 
 func main() {
@@ -98,7 +119,7 @@ func run(ctx context.Context, args []string, lookup gatewaysim.LookupFunc, stdou
 		ctx = context.Background()
 	}
 	if len(args) == 0 {
-		return runSimulator(ctx, lookup, stdout, stderr, 0, defaultCompletionTimeout, 0, 0, false)
+		return runSimulator(ctx, lookup, stdout, stderr, 0, defaultCompletionTimeout, 0, 0, false, "")
 	}
 	switch args[0] {
 	case "run":
@@ -128,6 +149,7 @@ func parseRun(ctx context.Context, args []string, lookup gatewaysim.LookupFunc, 
 	measureCap := fs.Int("measure-capacity", 0, "explicit measurement capacity (defaults to --batches)")
 	ignoreACKs := fs.Int("ignore-first-valid-acks", 0, "test-only: ignore at most 10 valid ACKs for pending rows")
 	stopAfterIgnore := fs.Bool("stop-after-ignored-ack", false, "test-only: stop after the first ignored valid ACK")
+	testMediaCase := fs.String("test-media-case", "", "test-only: declared-over-cap or storage-cap-plus-one")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -158,6 +180,14 @@ func parseRun(ctx context.Context, args []string, lookup gatewaysim.LookupFunc, 
 		writef(stderr, "--completion-timeout must be between %s and %s\n", minCompletionTimeout, maxCompletionTimeout)
 		return 2
 	}
+	if *testMediaCase != "" && *testMediaCase != gatewaysim.MediaTestDeclaredOverCap &&
+		*testMediaCase != gatewaysim.MediaTestStorageCapPlusOne &&
+		*testMediaCase != gatewaysim.MediaTestDropFirstGrant {
+		writef(stderr, "--test-media-case must be %q, %q, or %q\n",
+			gatewaysim.MediaTestDeclaredOverCap, gatewaysim.MediaTestStorageCapPlusOne,
+			gatewaysim.MediaTestDropFirstGrant)
+		return 2
+	}
 
 	capacity := 0
 	if *measure || *measureLatency {
@@ -183,18 +213,37 @@ func parseRun(ctx context.Context, args []string, lookup gatewaysim.LookupFunc, 
 		return 2
 	}
 
-	return runSimulator(ctx, lookup, stdout, stderr, *batches, *completion, capacity, *ignoreACKs, *stopAfterIgnore)
+	return runSimulator(ctx, lookup, stdout, stderr, *batches, *completion, capacity, *ignoreACKs, *stopAfterIgnore, *testMediaCase)
 }
 
 // runSimulator composes the outbox, ACK processor, transport and scheduler and
 // runs until the context ends, a finite target completes, or a classified fatal
 // stop occurs. Every resource opened here is closed on every exit path, and
 // SQLite is closed only after the scheduler and ACK worker have stopped.
-func runSimulator(ctx context.Context, lookup gatewaysim.LookupFunc, stdout, stderr io.Writer, batches int, completionBudget time.Duration, measureCapacity, ignoreACKBudget int, stopAfterIgnore bool) int {
+func runSimulator(ctx context.Context, lookup gatewaysim.LookupFunc, stdout, stderr io.Writer, batches int, completionBudget time.Duration, measureCapacity, ignoreACKBudget int, stopAfterIgnore bool, testMediaCase string) int {
 	cfg, err := gatewaysim.Load(lookup)
 	if err != nil {
 		writef(stderr, "configuration error: %s\n", err)
 		return 2
+	}
+	if testMediaCase != "" {
+		if !cfg.MediaUpload.Enabled {
+			writeln(stderr, "--test-media-case requires MEDIA_UPLOAD_ENABLED=true")
+			return 2
+		}
+		info, statErr := os.Stat(cfg.MediaUpload.InputFile)
+		needsExactCap := testMediaCase == gatewaysim.MediaTestDeclaredOverCap ||
+			testMediaCase == gatewaysim.MediaTestStorageCapPlusOne
+		if statErr != nil || !info.Mode().IsRegular() ||
+			(needsExactCap && info.Size() != 80_000_000) {
+			if needsExactCap {
+				writeln(stderr, "--test-media-case requires a readable finalized media file of exactly 80000000 bytes")
+			} else {
+				writeln(stderr, "--test-media-case requires a readable finalized media file")
+			}
+			return 2
+		}
+		cfg.MediaUpload.TestCase = testMediaCase
 	}
 
 	var tracker *gatewaysim.LatencyTracker
@@ -221,9 +270,11 @@ func runSimulator(ctx context.Context, lookup gatewaysim.LookupFunc, stdout, std
 	}
 
 	var (
-		processor *gatewaysim.ACKProcessor
-		transport simTransport
-		control   *gatewaysim.ControlRuntime
+		processor   *gatewaysim.ACKProcessor
+		transport   simTransport
+		control     *gatewaysim.ControlRuntime
+		mediaSpool  *gatewaysim.MediaSpool
+		mediaWorker simMediaWorker
 	)
 	// closeAll tears down every resource opened so far within one bounded
 	// budget. It is safe once, on any startup failure after the outbox opened.
@@ -233,13 +284,46 @@ func runSimulator(ctx context.Context, lookup gatewaysim.LookupFunc, stdout, std
 		if control != nil {
 			_ = control.Close(tctx)
 		}
+		mediaJoined := true
+		if mediaWorker != nil {
+			if err := mediaWorker.Stop(tctx); err != nil {
+				mediaJoined = false
+			}
+		}
 		if processor != nil {
 			_ = processor.Stop(tctx)
 		}
 		if transport != nil {
 			_ = transport.Stop(tctx)
 		}
+		if mediaSpool != nil && mediaJoined {
+			_ = mediaSpool.Close()
+		}
 		_ = outbox.Close()
+	}
+
+	if cfg.MediaUpload.Enabled {
+		if err := prepareMediaSpoolDir(cfg.MediaUpload.SpoolDir); err != nil {
+			writeln(stderr, "error: media spool directory is unavailable or not private")
+			_ = outbox.Close()
+			return 1
+		}
+		mediaSpool, err = gatewaysim.OpenMediaSpool(gatewaysim.MediaSpoolConfig{
+			DBPath: filepath.Join(cfg.MediaUpload.SpoolDir, "media.sqlite"), Dir: cfg.MediaUpload.SpoolDir,
+			GatewayID: cfg.GatewayID, MaxFiles: cfg.MediaUpload.MaxFiles, MaxBytes: cfg.MediaUpload.MaxBytes,
+			MaxAttempts: cfg.MediaUpload.MaxAttempts, OpTimeout: cfg.SQLiteTimeout, IntentTTL: cfg.MediaUpload.TTL,
+		})
+		if err != nil {
+			writeln(stderr, "error: could not open media spool")
+			_ = outbox.Close()
+			return 1
+		}
+		if _, err := mediaSpool.IngestFinalized(ctx, cfg.MediaUpload.UploadID, cfg.MediaUpload.InputFile, time.Now().UTC()); err != nil {
+			writeln(stderr, "error: could not ingest configured finalized media fixture")
+			_ = mediaSpool.Close()
+			_ = outbox.Close()
+			return 1
+		}
 	}
 
 	createdProcessor, err := gatewaysim.NewACKProcessor(outbox, admissionCapacity(cfg.MaxInflight), gatewaysim.WithACKLatencyRecorder(tracker), gatewaysim.WithACKIgnoreValidBudget(ignoreACKBudget))
@@ -256,13 +340,38 @@ func runSimulator(ctx context.Context, lookup gatewaysim.LookupFunc, stdout, std
 		commands = gatewaysim.NewCommandInbox(cfg.GatewayID, processor)
 		admit = commands
 	}
-	createdTransport, err := buildTransport(cfg, admit)
+	if cfg.MediaUpload.Enabled {
+		createdMediaWorker, err := buildMediaWorker(gatewaysim.MediaWorkerOptions{
+			GatewayID: cfg.GatewayID, UploadOrigin: cfg.MediaUpload.UploadOrigin, CAFile: cfg.MediaUpload.CAFile,
+			Spool: mediaSpool, Capacity: 16, RetryMin: cfg.MediaUpload.RetryMin,
+			RetryMax: cfg.MediaUpload.RetryMax, PutTimeout: cfg.MediaUpload.PutTimeout,
+			TestCase: cfg.MediaUpload.TestCase, TestUploadID: cfg.MediaUpload.UploadID,
+		})
+		if err != nil {
+			writeln(stderr, "error: could not create media upload worker")
+			closeAll()
+			return 1
+		}
+		mediaWorker = createdMediaWorker
+	}
+	createdTransport, err := buildTransport(cfg, admit, mediaWorker)
 	if err != nil {
 		writef(stderr, "error: could not create the MQTT transport: %s\n", transportErrorMessage(err))
 		closeAll()
 		return 1
 	}
 	transport = createdTransport
+	if mediaWorker != nil {
+		publisher, ok := transport.(interface {
+			PublishMedia(context.Context, any) error
+		})
+		if !ok {
+			writeln(stderr, "error: MQTT transport does not support media publishing")
+			closeAll()
+			return 1
+		}
+		mediaWorker.SetPublisher(publisher)
+	}
 
 	scheduler, err := gatewaysim.NewScheduler(gatewaysim.SchedulerOptions{
 		Outbox:           outbox,
@@ -318,6 +427,9 @@ func runSimulator(ctx context.Context, lookup gatewaysim.LookupFunc, stdout, std
 		closeAll()
 		return 1
 	}
+	if mediaWorker != nil {
+		mediaWorker.Start(ctx)
+	}
 
 	writef(stdout, "gateway simulator running gateway=%s sensor=%s boot_id=%s\n", cfg.GatewayID, cfg.SensorID, scheduler.BootID())
 
@@ -353,6 +465,13 @@ func runSimulator(ctx context.Context, lookup gatewaysim.LookupFunc, stdout, std
 			writeln(stderr, "warning: control workers did not join within shutdown budget")
 		}
 	}
+	mediaJoined := true
+	if mediaWorker != nil {
+		if err := mediaWorker.Stop(shutCtx); err != nil {
+			mediaJoined = false
+			writeln(stderr, "warning: media upload worker did not join within shutdown budget")
+		}
+	}
 	scheduler.Stop()
 
 	var schedErr error
@@ -372,6 +491,15 @@ func runSimulator(ctx context.Context, lookup gatewaysim.LookupFunc, stdout, std
 	}
 	if err := transport.Stop(shutCtx); err != nil {
 		writeln(stderr, "warning: the MQTT transport did not stop within the shutdown budget")
+	}
+	if mediaSpool != nil {
+		if mediaJoined {
+			if err := mediaSpool.Close(); err != nil {
+				writeln(stderr, "warning: media spool did not close cleanly")
+			}
+		} else {
+			writeln(stderr, "warning: media spool handle and ownership retained because media upload worker did not join")
+		}
 	}
 
 	// Read the final durable counts and payload-free counters before closing the
@@ -403,6 +531,9 @@ func runSimulator(ctx context.Context, lookup gatewaysim.LookupFunc, stdout, std
 	}
 
 	switch {
+	case !mediaJoined:
+		writeln(stderr, "error: media upload worker did not join within shutdown budget; recovery is supervised")
+		return 1
 	case stats.Completed:
 		return 0
 	case errors.Is(schedErr, gatewaysim.ErrSchedulerCompletion):
@@ -423,6 +554,20 @@ func runSimulator(ctx context.Context, lookup gatewaysim.LookupFunc, stdout, std
 	default:
 		return 0
 	}
+}
+
+func prepareMediaSpoolDir(path string) error {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			return err
+		}
+		info, err = os.Lstat(path)
+	}
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
+		return errors.New("media spool directory must be a private non-symlink directory")
+	}
+	return nil
 }
 
 func parsePending(ctx context.Context, args []string, lookup gatewaysim.LookupFunc, stdout, stderr io.Writer) int {
