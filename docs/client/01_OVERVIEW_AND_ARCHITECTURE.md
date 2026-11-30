@@ -1,15 +1,15 @@
 # Tài liệu Client — 01: Tổng quan và Kiến trúc ứng dụng Client (Flutter)
 
-**Cập nhật:** 2026-10-18
+**Cập nhật:** 2026-11-30
 **Dự án:** IoT Gateway–Server Platform (Đồ án 1 — ET3290)
 **Tài liệu tham chiếu:** `AGENTS.md`, `docs/backend/stage-2-task-2.2-authentication.md`, `docs/backend/stage-2-task-2.3-authorization.md`, `docs/backend/stage-2-task-2.4-provisioning.md`, `docs/backend/stage-2-task-2.6-acceptance.md`, `docs/backend/stage-2-task-2.7-acceptance.md`, `config/nginx/nginx.conf.template`, `docker-compose.yml`.
 **Bộ tài liệu Client liên quan:**
 - [`02_AUTHENTICATION_AND_SESSION.md`](02_AUTHENTICATION_AND_SESSION.md): Cơ chế xác thực, quản lý phiên và xử lý JWT.
 - [`03_USER_GATEWAY_AUTHORIZATION.md`](03_USER_GATEWAY_AUTHORIZATION.md): Mô hình phân quyền User–Gateway (`owner`, `operator`, `viewer`).
 - [`04_REST_API_CLIENT_CONTRACT.md`](04_REST_API_CLIENT_CONTRACT.md): Hợp đồng REST API người dùng hiện hữu.
-- [`05_UPCOMING_FEATURES_ROADMAP.md`](05_UPCOMING_FEATURES_ROADMAP.md): Phân biệt backend Stage 4 đã có với các tính năng tương lai (điều khiển, WebSocket và media).
+- [`05_UPCOMING_FEATURES_ROADMAP.md`](05_UPCOMING_FEATURES_ROADMAP.md): Trạng thái và phạm vi tích hợp các giai đoạn.
 - [`06_PROJECT_SETUP_AND_ENV.md`](06_PROJECT_SETUP_AND_ENV.md): Hướng dẫn thiết lập môi trường và cấu hình Client.
-- [`07_ADMIN_API_CLIENT_CONTRACT.md`](07_ADMIN_API_CLIENT_CONTRACT.md): Hợp đồng REST API quản trị nền tảng (Platform Admin) với 7 endpoint khả dụng và 1 tuyến đường reset fail-closed.
+- [`07_ADMIN_API_CLIENT_CONTRACT.md`](07_ADMIN_API_CLIENT_CONTRACT.md): API quản trị hạ tầng, tài khoản, thành viên và metrics.
 - [`08_API_INTEGRATION_AND_STATE_HANDLING.md`](08_API_INTEGRATION_AND_STATE_HANDLING.md): Hướng dẫn tích hợp API, mô hình dữ liệu và quản lý trạng thái Client.
 - [Tổng kết Stage 4](../backend/stage-4-history-and-twin-api.md) và [contract Stage 4](../protocols/stage4-read-and-entity-api.md): Nguồn đặc tả history, Twin read và metadata POST/PATCH.
 
@@ -22,10 +22,10 @@
 Ứng dụng **Flutter Client** đóng vai trò là giao diện giám sát và vận hành cho hệ thống IoT Gateway–Server:
 
 - **Đối tượng người dùng ứng dụng:**
-  - **Chủ sở hữu trạm (`owner`):** Đọc danh sách trạm/cảm biến, temporal history và Twin của trạm được gán. Có thể tạo hoặc gửi lại Sensor trùng khớp qua PUT Stage 2 hoặc `POST /v1/digital-twins`, đổi tên Sensor qua `PATCH /v1/digital-twins/{entity_id}/attrs`. Không được sửa Gateway, đổi `unit`, xóa Sensor hoặc ghi cấu hình thiết bị (`desired_state`)/gửi lệnh. Xem [contract REST](04_REST_API_CLIENT_CONTRACT.md).
-  - **Người vận hành kỹ thuật (`operator`):** Giám sát danh sách trạm và danh sách cảm biến trên trạm được giao ở chế độ hoàn toàn chỉ đọc (fail-closed; mọi yêu cầu ghi hoặc khởi tạo cảm biến đều bị từ chối với `403 Forbidden`). Các lệnh vận hành one-shot an toàn theo allowlist của máy chủ sẽ được triển khai ở giai đoạn sau.
-  - **Người xem (`viewer`):** Giám sát danh sách trạm và danh sách cảm biến ở chế độ hoàn toàn chỉ đọc (Read-only); vĩnh viễn không có quyền ghi.
-  - *(Lưu ý về Platform Admin):* Quản trị viên nền tảng (`platform_admins`) chịu trách nhiệm kiểm kê Gateway toàn hệ thống độc lập với quyền thành viên, cấp phát Gateway/Sensor, gán quyền thành viên và quản lý chứng thực MQTT thông qua 7 endpoint quản trị khả dụng và 1 endpoint reset fail-closed (xem [`07_ADMIN_API_CLIENT_CONTRACT.md`](07_ADMIN_API_CLIENT_CONTRACT.md)). Thao tác quản trị chủ yếu sử dụng công cụ dòng lệnh được bảo vệ hoặc Supabase Studio; hệ thống **không yêu cầu** xây dựng ứng dụng Web Admin riêng biệt.
+  - **Chủ sở hữu trạm (`owner`):** Đọc tài nguyên trạm, tạo/đổi tên Sensor; có thể đổi desired sampling và hủy lệnh đủ điều kiện khi Stage 5–6 được bật. Không được sửa Gateway, đổi `unit` hoặc xóa Sensor chỉ nhờ vai trò này.
+  - **Người vận hành kỹ thuật (`operator`):** Đọc tài nguyên trạm; có cùng quyền điều khiển sampling và hủy như `owner` khi tính năng bật. Không có quyền khởi tạo hoặc sửa metadata.
+  - **Người xem (`viewer`):** Đọc tài nguyên trạm, nhận telemetry và xin URL phát khi các tuyến tương ứng bật; không sửa cấu hình hay hủy lệnh.
+  - **Quản trị viên nền tảng:** Đọc cờ qua `GET /v1/me/permissions` cho menu quản trị. Phạm vi [Admin API](07_ADMIN_API_CLIENT_CONTRACT.md) độc lập với membership; có thể tích hợp UI quản trị tùy nhu cầu.
 - **Định hướng nền tảng:**
    - **Nền tảng MVP là Flutter Web**, theo `AGENTS.md` mục 3 và 17. Ứng dụng di động nằm ngoài phạm vi luận văn hiện tại; API có thể tái sử dụng cho mobile sau này.
    - Trình duyệt giúp kiểm tra giao diện và request qua Developer Tools. Kiến trúc phân tầng bên dưới là gợi ý tổ chức mã nguồn, không bảo đảm tự động tương thích mọi nền tảng hoặc chứng minh client đã hoàn thiện.
@@ -39,7 +39,7 @@
 
 ### 2.1. Sơ đồ tổng thể
 
-Mọi yêu cầu mạng từ Client đi vào hạ tầng thông qua **Nginx Reverse Proxy** (chạy tại cổng 80 nội bộ, đứng sau Cloudflare Tunnel trong môi trường triển khai thực tế):
+Luồng Auth và REST đi qua Nginx ở API origin. Khi bật phát video, browser tải byte từ **playback origin riêng** bằng URL được API trả về:
 
 ```text
 +-------------------------------------------------------------------------+
@@ -80,13 +80,12 @@ Căn cứ tệp cấu hình thực tế `config/nginx/nginx.conf.template` và `
 2. **API Nghiệp vụ Go Backend (`/v1/*`):**
    - Nginx chuyển tiếp trực tiếp tới `backend:8080` (Go Backend modular monolith).
    - Yêu cầu nghiệp vụ bắt buộc đính kèm header `Authorization: Bearer <access_token>`.
-   - Go Backend tự xác minh chữ ký JWT tại chỗ (HS256) và đối soát quyền truy cập tài nguyên dựa trên CSDL PostgreSQL (`user_gateways` cho người dùng thường, `platform_admins` cho quản trị viên).
+   - Go Backend xác minh JWT theo cấu hình (HS256 mặc định hoặc RS256/JWKS) và đối soát quyền truy cập theo `user_gateways` hoặc `platform_admins`.
 3. **Lưu trữ tệp đa phương tiện (`/storage/v1/*`):**
    - Nginx chuyển tiếp tới Supabase API Gateway (Envoy) để tới dịch vụ `supabase-storage`.
-   - Đây là hạ tầng lưu trữ đối tượng private (Private Bucket). Hiện tại Go Backend **chưa triển khai API nghiệp vụ media** (`/v1/media/*`), nên Client chưa có luồng lấy Signed Upload/Read URL từ Go Backend.
-4. **Đường dẫn WebSocket (`/v1/ws` và `/v1/telemetry/ws`):**
-   - Nginx có khối cấu hình `location ~ ^/v1/(ws|telemetry/ws)` chuyển tiếp tới Go Backend và thiết lập header `Upgrade: $http_upgrade`.
-   - **Tuy nhiên, tại Go Backend:** Hiện tại route `/v1/ws` mới chỉ đăng ký dạng **stub 501 Not Implemented**, còn route `/v1/telemetry/ws` **chưa được đăng ký** trong Go router (gọi tới sẽ nhận `404 Not Found`). Do đó Client chưa thể kích hoạt kết nối WebSocket thời gian thực ở giai đoạn này.
+   - Flutter Web dùng Go API để list clip và xin grant. Browser GET/Range signed URL qua playback origin → listener playback → Envoy → private Storage. Nginx ở API origin chặn signed GET cho `media-video`. [Luồng phát](08_API_INTEGRATION_AND_STATE_HANDLING.md#phát-video-stage-8).
+4. **WebSocket (`/v1/ws`):**
+   - Nginx mặc định trả `404`. WebSocket hoạt động khi Go bật và proxy hỗ trợ Upgrade; không có `/v1/telemetry/ws`. [Kết nối và reconnect](08_API_INTEGRATION_AND_STATE_HANDLING.md#websocket-telemetry-stage-7).
 5. **Kiểm tra trạng thái Nginx (`/healthz`):**
    - Nginx trực tiếp trả về `200 OK` (plain text) cho các bộ cân bằng tải hoặc kịch bản kiểm tra sơ bộ.
 6. **Lưu ý về tệp tĩnh và CORS:**
@@ -104,9 +103,9 @@ Căn cứ tệp cấu hình thực tế `config/nginx/nginx.conf.template` và `
 
 ---
 
-## 3. Hiện trạng API Backend và Ma trận Endpoint (sau Stage 4)
+## 3. Hiện trạng API Backend và Ma trận Endpoint
 
-Backend đã có các API Stage 2 và bảy API Stage 4 bên dưới. Các kết quả Stage 2 cũ là checkpoint lịch sử, không phải chứng nhận toàn hệ thống. Tính năng quản trị vòng đời chứng thực MQTT vẫn có cờ độc lập `MQTT_CREDENTIAL_API_ENABLED` (mặc định tắt); việc mở history/Twin không tự bật credential API.
+Ma trận dưới đây tóm tắt các nhóm chính. Xem [chỉ mục phương thức và đường dẫn đầy đủ](04_REST_API_CLIENT_CONTRACT.md#12-chỉ-mục-toàn-bộ-endpoint-hiện-có-trong-go-backend-current-complete-endpoint-index). Các cờ tính năng độc lập trừ Stage 6 cần Stage 5.
 
 Dưới đây là ma trận phân định chính xác giữa các endpoint **đã triển khai**, các endpoint **stub 501**, và các endpoint **chưa đăng ký (404)**:
 
@@ -131,14 +130,17 @@ Dưới đây là ma trận phân định chính xác giữa các endpoint **đ�
 | | `GET /v1/digital-twins/{entity_id}` | JWT + membership | **Đã triển khai** | Mặc định: Detail JSON-LD normalized với `@context` V1.9, mảng quan hệ `hasSensor`, phân trang qua `Link`. Nếu kèm `?format=simplified`: Đọc trạng thái phẳng `twin_states`. |
 | | `PATCH /v1/digital-twins/{entity_id}/attrs` | Gateway: admin; Sensor: admin/owner | **Đã triển khai** | Cập nhật metadata qua Property fragment (`name`, `description`). Gateway xóa mô tả bằng `urn:ngsi-ld:null`. Unit bất biến, không sửa state/history. Route gốc nhận 405. |
 | | `GET /v1/digital-twins/{entity_id}/temporal` | JWT + membership | **Đã triển khai** | Hợp nhất lịch sử telemetry (`attrs=measurement`) và chu kỳ đo (`attrs=sample_interval_us`). Yêu cầu `timerel=between`, raw tuples hoặc bucket triples với 9 duration chuẩn hóa. Các route cũ `/telemetry/history` và `/{id}/history` đã thu hồi (404). |
-| **Authenticated Stub** | `GET /v1/ws` | Authenticated (JWT) | **Stub 501** | WebSocket thuộc Stage 7, chưa có streaming nghiệp vụ. |
+| **Quyền hiện tại** | `GET /v1/me/permissions` | JWT | **Đã triển khai** | `is_platform_admin`; không trả vai trò trên Gateway. |
+| **Stage 5–6** | `PATCH .../desired-state`, `GET .../commands`, `GET .../commands/{command_id}`, `POST .../commands/{command_id}/cancel` dưới `/v1/digital-twins/{entity_id}` | JWT + membership; ghi: `owner`/`operator` | **Opt-in** | Điều khiển sampling, polling và hủy an toàn. |
+| **Stage 7** | `GET /v1/ws` + Upgrade | JWT | **Opt-in** | WebSocket telemetry. Nginx mặc định `404`. |
+| **Stage 8** | `GET /v1/gateways/{gateway_id}/media`, `POST /v1/gateways/{gateway_id}/media/{media_id}/playback-url` | JWT + membership | **Opt-in** | Danh sách clip `ready` và grant phát video. |
+| **Quản trị tài khoản/thành viên** | Sáu route dưới `/v1/admin` | JWT + Platform Admin | **Đã triển khai** | Xem [Admin contract](07_ADMIN_API_CLIENT_CONTRACT.md). |
+| **Chỉ số vận hành** | `GET /v1/admin/metrics` | JWT + Platform Admin | **Opt-in** | Snapshot JSON vận hành. |
 | **Đã thu hồi (Deprecated/404/405)** | `GET /v1/telemetry/history` | Bất kỳ | **Đã thu hồi (404)** | Đã hợp nhất vào `GET /v1/digital-twins/{entity_id}/temporal?attrs=measurement`. |
 | | `GET /v1/digital-twins/{entity_id}/state` | Bất kỳ | **Đã thu hồi (404)** | Đã thay thế bằng `GET /v1/digital-twins/{entity_id}?format=simplified`. |
 | | `GET /v1/digital-twins/{entity_id}/history` | Bất kỳ | **Đã thu hồi (404)** | Đã hợp nhất vào `GET /v1/digital-twins/{entity_id}/temporal`. |
 | | `PATCH /v1/digital-twins/{entity_id}` | Bất kỳ | **Đã thu hồi (405)** | Đã chuyển sang `PATCH /v1/digital-twins/{entity_id}/attrs`. Path gốc không còn nhận PATCH. |
 | **Chưa đăng ký (Unregistered)** | `GET /v1/telemetry/ws` | Bất kỳ | **Chưa đăng ký (404)** | Không có route trong Go backend. Gin NoRoute trả về `404 Not Found`. |
-| | `GET /v1/media/*` hoặc `/v1/gateways/:id/media` | Bất kỳ | **Chưa đăng ký (404)** | Chưa có Go Media API. Supabase Storage tồn tại ở mức hạ tầng, chưa mở qua nghiệp vụ Go. |
-| | Mọi route khác ngoài bảng trên | Bất kỳ | **Chưa đăng ký (404)** | Trả về `404 Not Found` (`{"error": "not_found", "message": "resource not found"}`). |
 
 > **Ghi chú về Công cụ Quản trị Nền tảng:**
 > Hệ thống áp dụng chính sách quản trị tập trung. Các thao tác quản trị nền tảng (gán quyền membership, cấp phát Gateway, xoay vòng chứng thực) được thực thi thông qua công cụ dòng lệnh được bảo vệ (`scripts/manage-gateway-membership.sh`, `scripts/bootstrap-platform-admin.sh`) hoặc Supabase Studio. Các API `/v1/admin/*` là giao diện lập trình tùy chọn dành cho quản trị viên, **không bắt buộc xây dựng giao diện người dùng Web Admin riêng**. Xem chi tiết tại [`07_ADMIN_API_CLIENT_CONTRACT.md`](07_ADMIN_API_CLIENT_CONTRACT.md).
@@ -156,10 +158,9 @@ Căn cứ `AGENTS.md` (Mục 2 và Mục 6.5), các tính năng sau **không** t
    - Giao diện Client **tuyệt đối không có nút hoặc form "Đăng ký" (Sign Up)**.
 2. **Không có tính năng Tự nhận Gateway (No Gateway Self-Claiming):**
    - Người dùng không thể tự nhập mã Gateway để chiếm quyền sở hữu. Quan hệ sở hữu và vận hành (`user_gateways`) do Platform Administrator thiết lập tập trung.
-3. **Chưa triển khai lệnh điều khiển hai chiều (Device Downlink Control Deferred):**
-    - Ghi `desired_state`, command/outbox và MQTT execution feedback thuộc **Stage 5**; timeout/retry/reconciliation thuộc **Stage 6**. Hiện đọc desired trong `/state` và PATCH metadata không kích hoạt thiết bị. WebSocket thuộc Stage 7; media nghiệp vụ thuộc Stage 8.
+3. **Không có API phát lệnh tùy ý:** Stage 5 chỉ nhận intent đổi sampling qua `PATCH .../desired-state`. Đọc state qua `?format=simplified` hoặc PATCH `/attrs` không phát lệnh.
 4. **Không phát video trực tiếp (No Live-streaming / No Media Server):**
-   - Hệ thống không hỗ trợ WebRTC, RTSP hay HLS streaming. Phân hệ Media chỉ phục vụ ảnh tĩnh chụp theo sự kiện khi phân hệ media backend được hoàn thiện.
+   - Media Stage 8 phát MP4 đã lưu qua HTTPS GET/Range. Không hỗ trợ WebRTC, RTSP hay HLS.
 5. **Không dùng gRPC hay gRPC-Web:**
    - Client giao tiếp thuần túy qua REST (JSON) và WebSocket chuẩn khi được kích hoạt.
 6. **Không xây dựng ứng dụng Web Admin riêng biệt:**
@@ -185,8 +186,9 @@ SUPABASE_URL=http://localhost
 # Sử dụng giá trị placeholder an toàn; thay thế bằng khóa thật từ môi trường triển khai
 SUPABASE_ANON_KEY=your-supabase-anon-key-placeholder
 
-# WebSocket URL phục vụ dữ liệu thời gian thực (hiện đang stub 501 tại backend)
-BACKEND_WS_URL=ws://localhost/v1/ws
+# WebSocket URL tùy chọn; chỉ dùng khi môi trường đã mở tuyến Upgrade
+BACKEND_WS_URL=
+# BACKEND_WS_URL=ws://localhost/v1/ws
 ```
 
 > **Lưu ý quan trọng về địa chỉ mạng:**
@@ -306,5 +308,5 @@ lib/
    - Tài khoản không có quyền trên Gateway B: Không thấy Gateway B; nếu gọi trực tiếp ID của Gateway B thì nhận `404 Not Found`.
    - Tài khoản chưa gán Gateway: Hiển thị danh sách rỗng (`items: []`), không crash.
 3. **Kiểm thử xử lý mất phiên (Token Expiry):** Khi access token hết hạn và không thể làm mới, ứng dụng điều hướng an toàn về màn hình đăng nhập.
-4. **History và Twin:** Với membership hợp lệ, kiểm read 200/authorized-empty, raw/bucket, pagination và lỗi query/overflow400; thử cross-Gateway404. Metadata phải đúng admin/owner, không cho operator/viewer ghi. Kiểm503 và bỏ response cũ khi người dùng đổi resource/filter; chỉ WebSocket stub còn501 trong các routes đã đăng ký nêu trên.
+4. **History và Twin:** Với membership hợp lệ, kiểm `200` (kể cả danh sách rỗng), raw/bucket, phân trang và `400` khi query sai; thử `404` với Gateway ngoài phạm vi. Metadata phải đúng admin/owner. Bỏ response cũ khi đổi resource/filter. Kiểm riêng hồ sơ opt-in cho điều khiển, WebSocket và video.
 5. **Phân biệt kế hoạch test client với bằng chứng backend:** Các mục trên là checklist dự kiến cho Flutter Web, không phải client tests đã chạy. Backend evidence hiện tại gồm local/native và remote CI16/16 tại aa7436d; xem [tổng kết Stage 4](../backend/stage-4-history-and-twin-api.md). Không suy CI xanh thành UI hoàn thiện, board runtime hoặc production readiness.

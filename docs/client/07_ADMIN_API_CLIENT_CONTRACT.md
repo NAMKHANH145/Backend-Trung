@@ -1,6 +1,6 @@
 # Tài liệu Client — 07: Quy chuẩn Hợp đồng Admin API (Platform Admin API Client Contract)
 
-**Cập nhật:** 2026-10-20
+**Cập nhật:** 2026-11-30
 **Dự án:** IoT Gateway–Server Platform (Đồ án 1 — ET3290)  
 **Tài liệu tham chiếu:**  
 - `AGENTS.md` (Mục 0, 5, 6, 6.5, 7, 10, 15, 16, 18; Stage 4 & Admin User Management Progress & Reconciliation)
@@ -108,7 +108,7 @@ Chức năng quản trị tài khoản và thành viên Gateway qua Go Backend �
   - **Ranh giới Phân quyền Đọc dữ liệu Chi tiết (Read Isolation Boundary):**
     - Toàn bộ các API truy vấn chuỗi thời gian và trạng thái trạm (`GET /v1/digital-twins`, `GET /v1/digital-twins/{entity_id}`, `GET /v1/digital-twins/{entity_id}?format=simplified`, `GET /v1/digital-twins/{entity_id}/temporal`) đều thực thi thẩm định quyền thành viên thông qua CTE SQL `user_gateways`. Các route cũ (`/v1/telemetry/history`, `/{id}/state`, `/{id}/history`) đã thu hồi và luôn trả về `404 Not Found`.
     - **Platform Admin KHÔNG được tự động bypass bộ lọc này:** Một Platform Admin thực hiện khởi tạo trạm (`POST /v1/digital-twins` hoặc `PUT /v1/admin/gateways/{id}`) và gán cho người khác làm `owner_user_id` thì chính Admin đó **KHÔNG THỂ** đọc dữ liệu viễn trắc, trạng thái hiện thời, hay lịch sử của trạm đó (nhận `404 Not Found`), trừ khi Admin được thêm bản ghi vào `user_gateways` cho trạm tương ứng.
-- **Không sáng tác endpoint tự kiểm tra quyền Admin (No Admin Self-Query Endpoint):** Go backend hiện tại không cung cấp endpoint kiểu `/v1/admin/me` hay `/v1/admin/whoami`. Phía client không được sáng tác hoặc gọi các endpoint giả định này.
+- **Đọc quyền của chính mình:** Dùng [`GET /v1/me/permissions`](04_REST_API_CLIENT_CONTRACT.md#61-quyền-nền-tảng-của-người-dùng-hiện-tại) với JWT người dùng. Không có `/v1/admin/me` hoặc `/v1/admin/whoami`; không dùng `/v1/admin/metrics` làm phép thử quyền.
 - **Phạm vi API Quản lý Tài khoản & Quyền Thành viên qua Go Backend:**
   - Khác với giai đoạn trước (khi toàn bộ việc tạo tài khoản phải thực hiện thủ công qua Supabase Studio), Go Backend hiện cung cấp sáu (06) endpoint quản trị tài khoản và quyền thành viên dưới `/v1/admin/users` và `/v1/admin/gateways/...` dành riêng cho Platform Admin (thẩm định qua `public.platform_admins`).
   - **Khóa hạ tầng đặc quyền `SUPABASE_SERVICE_ROLE_KEY` TUYỆT ĐỐI KHÔNG chia sẻ cho client:** Backend sử dụng khóa này ở tầng server nội bộ để gọi sang Supabase Auth Admin API thông qua Envoy Gateway (`http://supabase-envoy:8000/auth/v1/admin/users`). Human caller chỉ gửi JWT cá nhân (`role: "authenticated"`).
@@ -120,6 +120,18 @@ Chức năng quản trị tài khoản và thành viên Gateway qua Go Backend �
     ```
   - **Quy trình triển khai có rào chắn (Rollout Gates):** Tính năng này chỉ được kích hoạt có chủ đích bởi kỹ sư vận hành hạ tầng khi triển khai broker DynSec. Phía Client **không thể tự ý bật tính năng này thông qua cờ hay header HTTP**.
   - **Thứ tự ưu tiên trước cờ tính năng (Precedence before feature gate):** Request thiếu hoặc sai JWT luôn nhận `401 Unauthorized` trước; request từ người dùng không phải admin luôn nhận `403 Forbidden` trước. Chỉ khi một Platform Admin đã xác thực hợp lệ gọi vào thì server mới kiểm tra cờ tính năng và phản hồi mã lỗi HTTP `503 Service Unavailable` (`code: "credential_runtime_disabled"`).
+
+### 1.4 Chỉ số vận hành
+
+**`GET /v1/admin/metrics`** dùng `Authorization: Bearer <USER_JWT>` của Platform Admin, không cần body hay query. Đây là snapshot JSON dùng cho vận hành và thí nghiệm; dashboard nghiệp vụ không cần gọi định kỳ. Cờ `METRICS_ENABLED` mặc định `false`; không bật được từ client. Phản hồi của route có `Cache-Control: no-store`.
+
+| HTTP | Kết quả |
+|---|---|
+| `200 OK` | Khi bật, snapshot JSON có `schema_version`, `process_instance`, `started_at`, `observed_at`, `elapsed_seconds`, `availability` và các nhóm như `http`, `auth`, `db`, `ingress`. Nhóm opt-in có thể null hoặc vắng, không coi là số 0. Xem [nguồn dữ liệu và đơn vị metrics](../backend/paper-p1-metrics-and-baseline.md#giao-diện-đã-triển-khai). |
+| `401 unauthorized` | Thiếu JWT hoặc JWT không hợp lệ. |
+| `403 forbidden` | Tài khoản không phải Platform Admin. |
+| `404 not_found` | Admin đã xác thực nhưng metrics đang tắt. |
+| `503 service_unavailable` | Backend không xác minh được quyền admin. |
 
 ---
 
@@ -141,7 +153,7 @@ Mọi request gửi tới các endpoint quản trị đều phải trải qua ch
        v
 2. Authentication Middleware (/v1/*)
    - Kiểm tra header: Authorization: Bearer <human_supabase_jwt>
-   - Xác thực chữ ký HS256 cục bộ, thời hạn hiệu lực, issuer, audience
+   - Xác thực chữ ký theo chế độ JWT đã cấu hình, thời hạn hiệu lực, issuer, audience
    - Bắt buộc claim: role == "authenticated"
    -> Thất bại: HTTP 401 Unauthorized (code: "unauthorized", message: "authentication required")
        |
@@ -1396,7 +1408,7 @@ Endpoint thứ 6 này cho phép Platform Admin thu hồi vai trò thành viên t
   *(Phản hồi thành công 204 có body hoàn toàn rỗng, không chứa JSON `{}`, `null`, hay DTO success).*
 - **Các Trường hợp Lỗi Nghiệp vụ:**
   - `400 Bad Request` (`code: "invalid_request"`): Định dạng `gateway_id` hoặc `user_id` không hợp lệ, UUID nil, URL chứa query string (kể cả `?` rỗng), hoặc request body không rỗng (kể cả khoảng trắng).
-  - `401 Unauthorized` (`code: "unauthorized"`): Thiếu token JWT, token hết hạn, sai chữ ký HS256, hoặc claim `role != "authenticated"`.
+   - `401 Unauthorized` (`code: "unauthorized"`): Thiếu JWT, JWT hết hạn, chữ ký không hợp lệ, hoặc claim `role != "authenticated"`.
   - `403 Forbidden` (`code: "forbidden"`): Actor đã xác thực nhưng không có quyền Platform Admin trong `public.platform_admins`.
   - `404 Not Found` (`code: "not_found"`): Không tìm thấy trạm Gateway trong `public.gateways`.
   - `409 Conflict` (`code: "owner_transfer_required"`): Người dùng mục tiêu đang giữ vai trò `owner` trên trạm Gateway; không thể xóa membership của owner.
@@ -1435,7 +1447,7 @@ Theo hiện thực tại `writeCredentialError` (`src/internal/httpserver/admin_
 | Mã lỗi HTTP | Mã lỗi nghiệp vụ (`code`) | Thông báo lỗi (`message`) | Nguyên nhân kích hoạt trong hệ thống | Hướng xử lý phía Client / Administrator |
 |---|---|---|---|---|
 | **400 Bad Request** | `invalid_request` | `invalid request` *(parser)* hoặc `credential request failed` *(domain)* | Vi phạm cú pháp: Body không rỗng đối với GET/POST/DELETE thông thường, URL chứa query string (`?`), `gateway_id` sai regex, thiếu/sai `Idempotency-Key`, hoặc body reset sai trường `reason`. | Kiểm tra lại request: xóa body (hoặc gửi đúng body reason cho reset), xóa query string, truyền đúng 1 UUID hợp lệ khác nil cho `Idempotency-Key`. |
-| **401 Unauthorized** | `unauthorized` | `authentication required` | Thiếu token JWT, token hết hạn, sai chữ ký HS256, hoặc claim `role != "authenticated"`. | Đăng nhập lại qua Supabase Auth để lấy access token mới. |
+| **401 Unauthorized** | `unauthorized` | `authentication required` | Thiếu JWT, JWT hết hạn, chữ ký không hợp lệ, hoặc claim `role != "authenticated"`. | Xử lý phiên qua Supabase Auth. |
 | **403 Forbidden** | `forbidden` | `insufficient permissions` *(middleware)* hoặc `credential request failed` *(domain)* | Người dùng đã xác thực nhưng `user_id` không tồn tại trong bảng `public.platform_admins`. | Chỉ Platform Admin mới có quyền thực thi. Quyền `owner` Gateway đơn thuần không cấp quyền admin. |
 | **404 Not Found** | `not_found` | `credential request failed` | Gateway không tồn tại trong bảng `public.gateways` hoặc chưa từng được cấp phát credential khi gọi GET. | Kiểm tra lại `gateway_id` hoặc gọi API khởi tạo Gateway trước. |
 | **409 Conflict** | `credential_conflict` | `credential request failed` | Xung đột trạng thái credential: Cố tình gọi `POST` (provision) khi đang `active`, hoặc gọi `POST /rotate` khi đang `revoked`/chưa cấp phát. | Kiểm tra lại trạng thái hiện tại qua `GET` để gọi đúng endpoint (xoay vòng hay cấp mới). |

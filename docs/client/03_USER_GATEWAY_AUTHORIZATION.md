@@ -1,6 +1,6 @@
 # Tài liệu Client — 03: Cơ chế Phân quyền Người dùng và Trạm Gateway (User–Gateway Authorization) trên Flutter Web
 
-**Cập nhật:** 2026-10-20 (Bổ sung đặc tả cơ chế thu hồi thành viên Gateway qua endpoint `DELETE /v1/admin/gateways/{gateway_id}/users/{user_id}`; baseline `HEAD 8f9f984` + uncommitted code; migration 22 đã kiểm chứng cục bộ, chưa chạy remote CI và chưa rollout trên backend đang chạy)
+**Cập nhật:** 2026-11-30
 **Dự án:** IoT Gateway–Server Platform (Đồ án 1 — ET3290)
 **Tài liệu tham chiếu:**
 - [`../../AGENTS.md`](../../AGENTS.md) (Mục 6, 6.4, 6.5, 10, 16, 18)
@@ -30,7 +30,7 @@ Trong các ứng dụng IoT chuyên dụng, sự nhầm lẫn giữa **Xác th�
 ```text
 +-------------------------------------------------------------------------------+
 |                            Xác thực danh tính (Identity)                      |
-|                  Supabase Auth (GoTrue) cấp JWT (HS256)                       |
+|                  Supabase Auth (GoTrue) cấp JWT                               |
 |           => "Người này là ai?" (Who are you? -> User UUID = sub)             |
 +---------------------------------------+---------------------------------------+
                                         |
@@ -150,13 +150,13 @@ CHECK (role IN ('owner', 'operator', 'viewer'))
 >    - Tại giai đoạn bàn giao Task U0–U8 trước đây (migration 21), hệ thống ghi nhận hạn chế lịch sử là *"chưa có endpoint API thu hồi membership Gateway, phải sử dụng script vận hành hoặc can thiệp trực tiếp DB"*. Hạn chế lịch sử này nay đã được giải quyết triệt để bằng endpoint chuẩn hóa `DELETE /v1/admin/gateways/{gateway_id}/users/{user_id}` và migration 22 (`000022_gateway_membership_revocation.up.sql`).
 >    - Tính năng này đã được kiểm chứng cục bộ đầy đủ (D1–D4: unit/contract/repo/service/integration HTTP tests PASS) trên baseline `HEAD 8f9f984` + uncommitted code; migration 22 đã áp dụng vào DB test cục bộ. Lưu ý: Tính năng này chưa chạy remote CI và chưa rollout trên môi trường backend đang chạy. Các báo cáo và bằng chứng của Task U0–U8 được bảo lưu nguyên vẹn theo đúng revision lịch sử.
 
-### 3.2. Bảng phân định quyền hạn thực tế và định hướng tương lai
+### 3.2. Quyền hạn theo vai trò Gateway
 
-| Vai trò (`role`) | Tên hiển thị (VN) | Quyền hạn dữ liệu thực tế | Kế hoạch Giai đoạn sau (Downlink/Control/WebSocket/Media) | Hiển thị Client (Role Badge) |
+| Vai trò (`role`) | Tên hiển thị (VN) | Quyền danh mục, Twin và lịch sử | Tính năng opt-in Stage 5–8 | Hiển thị Client (Role Badge) |
 |---|---|---|---|---|
-| `owner` | **Chủ sở hữu** | Đọc toàn bộ danh sách trạm, cảm biến, chi tiết Digital Twin, trạng thái, và lịch sử đo lường (`measurement`, `sample_interval_us`). Có quyền tạo cảm biến (`PUT /v1/gateways/{id}/sensors/{id}` hoặc `POST /v1/digital-twins`), sửa tên cảm biến (`PATCH /v1/digital-twins/{id}/attrs`), và điều khiển tần số lấy mẫu (`PATCH desired-state`). | Cấu hình tần số lấy mẫu cảm biến (`desired-state`), nhận WebSocket realtime stream. | `Badge(Color: Amber, Label: "Chủ sở hữu", Icon: admin_panel_settings)` |
-| `operator` | **Người vận hành** | Đọc toàn bộ danh sách trạm, cảm biến, chi tiết Digital Twin, trạng thái, và lịch sử đo lường. Không có quyền tạo/sửa cảm biến hoặc sửa trạm (`403 Forbidden`). Được quyền đổi tần số lấy mẫu cảm biến (`PATCH desired-state`). | Đổi tần số lấy mẫu cảm biến của Sensor đã provision (`0 < Hz <= 100`). **Không** được sửa metadata cảm biến hay provisioning. | `Badge(Color: Blue, Label: "Vận hành", Icon: engineering)` |
-| `viewer` | **Người xem** | Hoàn toàn chỉ đọc (Read-only) danh sách trạm, cảm biến, chi tiết Digital Twin, trạng thái, và lịch sử đo lường. Vĩnh viễn không có quyền ghi (`403 Forbidden`). | Tiếp tục duy trì trạng thái chỉ đọc trên telemetry, history, media, digital twin, WebSocket, command list/detail. Không có quyền gửi lệnh điều khiển. | `Badge(Color: Grey/Teal, Label: "Người xem", Icon: visibility)` |
+| `owner` | **Chủ sở hữu** | Đọc trạm được cấp quyền; tạo Sensor và sửa tên Sensor. | Đổi sampling, đọc lệnh, hủy lệnh đủ điều kiện, đăng ký WebSocket, list và phát video. | `Badge(Color: Amber, Label: "Chủ sở hữu", Icon: admin_panel_settings)` |
+| `operator` | **Người vận hành** | Đọc tài nguyên trạm; không tạo/sửa metadata Sensor hoặc sửa Gateway chỉ nhờ role này. | Cùng quyền Stage 5–8 như `owner`. | `Badge(Color: Blue, Label: "Vận hành", Icon: engineering)` |
+| `viewer` | **Người xem** | Đọc tài nguyên trạm. | Đọc lệnh, đăng ký WebSocket, list video và `POST .../playback-url` để xem; không đổi sampling hay hủy lệnh. | `Badge(Color: Grey/Teal, Label: "Người xem", Icon: visibility)` |
 
 ### 3.2.1. Quyền điều khiển sampling Stage 5
 
@@ -168,6 +168,8 @@ operator. Requested/desired state không đồng nghĩa với cấu hình đã x
 chỉ result hợp lệ được backend commit mới cập nhật `reported.configuration`.
 Tần số decimal, optimistic version, idempotency, replay/conflict và polling
 được đặc tả tại [Stage 5 Sensor Control API](../protocols/stage5-sensor-control-api.md).
+
+Khi bật Stage 6, cancel dùng cùng quyền ghi sampling. Khi bật Stage 7–8, WebSocket kiểm membership khi subscribe và kiểm lại định kỳ; REST media kiểm mỗi lần list/xin grant. Sau thu hồi, grant đã cấp có thể còn hiệu lực đến `expires_at`. Xem [luồng WebSocket và video](08_API_INTEGRATION_AND_STATE_HANDLING.md#11-tích-hợp-websocket-và-trình-phát-video).
 
 ### 3.3. Trải nghiệm phân quyền trên Web Dashboard (Desktop / Tablet / Responsive)
 Khác với giao diện màn hình hẹp của thiết bị di động vốn chỉ hiển thị danh sách cuộn dọc đơn giản, nền tảng **Flutter Web Dashboard** sở hữu không gian hiển thị rộng rãi, cho phép tối ưu hóa trải nghiệm giám sát thông qua bố cục linh hoạt:
@@ -197,6 +199,8 @@ Khác với giao diện màn hình hẹp của thiết bị di động vốn ch�
 
 ## 4. Phân định rạch ròi: Quyền Quản trị Nền tảng (Platform Admin) vs. Quyền Thành viên Trạm (Gateway Roles)
 
+Để quyết định hiển thị menu quản trị, gọi [`GET /v1/me/permissions`](04_REST_API_CLIENT_CONTRACT.md#61-quyền-nền-tảng-của-người-dùng-hiện-tại) với JWT hiện tại. `is_platform_admin` độc lập với `role` trả về theo từng Gateway; `503` là chưa xác định được quyền.
+
 Một trong những nhầm lẫn phổ biến là đồng nhất quyền Quản trị viên hệ thống với quyền Chủ sở hữu trạm. Kiến trúc hệ thống phân định dứt khoát hai cơ chế phân quyền độc lập:
 
 ```text
@@ -213,7 +217,7 @@ Một trong những nhầm lẫn phổ biến là đồng nhất quyền Quản 
 ```
 
 ### 4.1. Các HTTP Route Quản trị Thực tế Hiện Có (Real HTTP Admin Routes)
-Khác với các tài nguyên nghiệp vụ thông thường, Go Backend đã triển khai và đăng ký 7 endpoint quản trị khả dụng cùng 1 tuyến đường reset có rào chắn an toàn dưới tiền tố `/v1/admin` được bảo vệ độc quyền bởi `PlatformAdminMiddleware`:
+Các route `/v1/admin` được bảo vệ bởi `PlatformAdminMiddleware`. Ngoài các nhóm bên dưới, [`GET /v1/admin/metrics`](07_ADMIN_API_CLIENT_CONTRACT.md#14-chỉ-số-vận-hành) là route opt-in cho vận hành:
 
 1. **Danh mục Kiểm kê Gateway Toàn hệ thống (Admin Gateway Inventory):**
    `GET /v1/admin/gateways`
@@ -289,7 +293,7 @@ Bảng dưới đây quy định chính xác các mã trạng thái HTTP thực 
 | `403 Forbidden` | `forbidden` | `insufficient permissions` hoặc `access denied` | Tài khoản không có trong `platform_admins` cố tình gọi các route quản trị `/v1/admin/*` (kể cả owner của Gateway khi gọi DELETE membership), hoặc vi phạm quyền provisioning. | Hiển thị thông báo không có thẩm quyền quản trị; chặn hoàn toàn quyền truy cập giao diện admin. |
 | `404 Not Found` | `not_found` | `resource not found` | Người dùng gọi `GET /v1/gateways/{gateway_id}/sensors` đối với trạm không thuộc quyền trong `user_gateways` (foreign gateway defense), trạm không tồn tại, route sai, hoặc gọi `DELETE /v1/admin/gateways/{gateway_id}/users/{user_id}` với `gateway_id` không tồn tại. | Giữ nguyên URL trên thanh địa chỉ, hiển thị trang lỗi `GatewayNotFoundView` kèm nút "Quay lại danh sách trạm" (hoặc báo trạm không tồn tại trong luồng admin). |
 | `409 Conflict` | `owner_transfer_required` hoặc `conflict` | `owner transfer required` hoặc `resource conflict` | Cố tình gọi `DELETE /v1/admin/gateways/{gateway_id}/users/{user_id}` khi target user đang là `owner` của trạm (bắt buộc chuyển owner trước); cố hạ quyền owner qua PUT; hoặc xung đột cấu hình replay provisioning. | Bắt mã lỗi 409; hiển thị thông báo yêu cầu chuyển giao quyền chủ sở hữu trạm trước khi xóa hoặc thay đổi vai trò; không cho phép bypass. |
-| `501 Not Implemented` | `not_implemented` | `endpoint not implemented` | Client gọi các endpoint stub Giai đoạn 2 (`/v1/telemetry/history`, `/v1/ws`, `/v1/digital-twins`). | Bắt lỗi an toàn; thông báo chức năng đang trong lộ trình phát triển của các giai đoạn sau. |
+| `501 Not Implemented` | `not_implemented` | `endpoint not implemented` | Gọi Go trực tiếp với JWT hợp lệ khi WebSocket tắt. Nginx mặc định chặn `/v1/ws` với `404`. | Dùng REST nếu chưa mở realtime. |
 | `503 Service Unavailable` | `service_unavailable` | `service unavailable` | Kết nối PostgreSQL lỗi, timeout hoặc context cancelled khi kiểm tra quyền/admin, hoặc credential controller chưa sẵn sàng. | Hiển thị thông báo hệ thống tạm thời gián đoạn kèm nút "Thử lại sau" (Retry với exponential backoff). |
 
 *(Tham khảo thêm chi tiết về cơ chế quản lý trạng thái giao diện và bắt lỗi mạng tại `docs/client/08_API_INTEGRATION_AND_STATE_HANDLING.md`)*.
@@ -446,7 +450,7 @@ Nếu người dùng đang mở xem chi tiết trạm `gw_001`, và Quản trị
 1. **Ranh giới hiệu lực phân quyền (Commit-then-Verify, No In-Flight Disruption, No Realtime Push):**
    - **Chỉ áp dụng cho request sau commit:** Lệnh DELETE xóa bỏ vai trò `operator` hoặc `viewer` trong bảng `public.user_gateways`. Hiệu lực thu hồi quyền chỉ ảnh hưởng đến việc thẩm định quyền thành viên ở các request HTTP gửi đến sau khi transaction cơ sở dữ liệu đã commit thành công (`Revocation on Next DB Query`).
    - **Không hủy request đang chạy dở dang:** Thao tác thu hồi không can thiệp hay hủy bỏ các request HTTP hoặc câu lệnh SQL đang trong quá trình thực thi tại thời điểm transaction commit.
-   - **Không dựa vào cơ chế realtime chưa có:** Hệ thống không triển khai cơ chế đẩy sự kiện thời gian thực (no WebSocket push / no SSE permission push) để ngắt socket hay đóng phiên của client ngay lập tức.
+   - **Không giả định thu hồi tức thì:** Khi bật WebSocket, backend kiểm lại membership định kỳ và có thể đóng phiên; không gửi sự kiện đổi quyền riêng. Signed URL media đã cấp có thể còn dùng được đến hạn.
 2. **Hành vi tại truy vấn kế tiếp (Next DB Query):**
    - Ở ngay thao tác tiếp theo của client (ví dụ: người dùng bấm nút làm mới danh sách cảm biến, chuyển tab, hoặc bộ đếm thời gian tự động đồng bộ gửi request):
      * Client gửi request nghiệp vụ (ví dụ `GET /v1/gateways/gw_001/sensors` hoặc `GET /v1/digital-twins/gw_001`) kèm cùng một JWT hiện tại.
@@ -1003,5 +1007,5 @@ Trước khi đóng gói hoặc nghiệm thu ứng dụng Flutter Web, các kị
 | **TC-08** | Cố tình chèn query `?user_id=other_uuid` vào URL | Gõ URL kèm tham số `?user_id=...` gọi lên backend. | Backend từ chối `400 Bad Request` (`invalid_request`) -> Client bắt lỗi an toàn, không hiển thị dữ liệu của người khác. | [ ] |
 | **TC-09** | Platform Admin đăng nhập vào Web Dashboard | Đăng nhập bằng tài khoản Platform Admin, gọi `GET /v1/gateways`. | Chỉ nhìn thấy các trạm được phân quyền trong `user_gateways` cho Admin đó; không tự bung danh sách toàn hệ thống (No Admin Read Bypass). | [ ] |
 | **TC-10** | Gateway Owner (non-admin) gọi route quản trị | Dùng JWT của Gateway `owner` gọi bất kỳ route nào dưới `/v1/admin/*`. | Backend từ chối tức thì với mã lỗi `403 Forbidden` (`insufficient permissions`), chứng minh owner không phải là admin. | [ ] |
-| **TC-11** | Gọi các endpoint stub Giai đoạn 2 | Client gửi request tới `/v1/telemetry/history`, `/v1/ws`, hoặc `/v1/digital-twins`. | Backend trả về `501 Not Implemented` (`not_implemented`) -> Client xử lý an toàn, thông báo tính năng chưa khả dụng ở Stage 2. | [ ] |
+| **TC-11** | WebSocket tắt hoặc route lịch sử đã thu hồi | Gọi `/v1/ws` qua Nginx mặc định; gọi `/v1/telemetry/history`. | Cả hai trả `404`; dùng `/v1/digital-twins/{entity_id}/temporal` cho lịch sử. Gọi Go trực tiếp `/v1/ws` với JWT hợp lệ khi tính năng tắt trả `501`. | [ ] |
 | **TC-12** | Sự cố cơ sở dữ liệu hoặc timeout lookup quyền | Mô phỏng ngắt kết nối PostgreSQL hoặc timeout tra cứu quyền/admin. | Backend trả về `503 Service Unavailable` (`service_unavailable`) -> Client hiển thị thông báo gián đoạn dịch vụ kèm nút thử lại. | [ ] |

@@ -1,6 +1,6 @@
 # Tài liệu Client — 08: Tích hợp API và Quản lý Trạng thái Giao diện (API Integration and State Handling)
 
-**Cập nhật:** 2026-10-20
+**Cập nhật:** 2026-11-30
 **Dự án:** IoT Gateway–Server Platform (Đồ án 1 — ET3290)
 **Tài liệu tham chiếu:**
 - [`../../AGENTS.md`](../../AGENTS.md) (Mục 1, 2, 5, 6, 6.5, 10, 16, 18)
@@ -8,6 +8,7 @@
 - [`../../../docs/backend_plan/gateway_membership_delete_detailed_plan.md`](../../../docs/backend_plan/gateway_membership_delete_detailed_plan.md) (Kế hoạch chi tiết bổ sung DELETE Gateway Membership)
 - [`../backend/admin-users-and-gateway-membership.md`](../backend/admin-users-and-gateway-membership.md) (Báo cáo tổng kết và bàn giao Task U0–U8)
 - [`../protocols/stage5-sensor-control-api.md`](../protocols/stage5-sensor-control-api.md) (REST desired sampling và polling command)
+- [WebSocket v1](../protocols/websocket-v1.md) và [Stage 8 Media Playback API](../protocols/stage8-media-playback-api.md)
 - `docs/protocols/stage4-read-and-entity-api.md` (Hợp đồng Stage 4 Read & Entity API)
 - `docs/client/01_OVERVIEW_AND_ARCHITECTURE.md` (Kiến trúc tổng quan)
 - `docs/client/02_AUTHENTICATION_AND_SESSION.md` (Xác thực và Phiên làm việc)
@@ -23,11 +24,11 @@
 ## 1. Mục tiêu, Ranh giới và Tuyên bố Hiện thực (Scope & Implementation Notice)
 
 ### 1.1 Mục tiêu tài liệu
-Tài liệu này cung cấp **danh mục quy chuẩn (checklist) thực tiễn, ưu tiên endpoint (endpoint-first)** dành cho việc tích hợp API, xử lý trạng thái giao diện (UI State Handling) và bắt lỗi mạng an toàn trên ứng dụng Client (Flutter Web) trong phạm vi Giai đoạn 4 (Stage 4: Lịch sử đo lường, Bản sao số Digital Twin Read & Entity Metadata API).
+Tài liệu này hướng dẫn Flutter Web tích hợp API lịch sử, Digital Twin, quyền người dùng, điều khiển Sensor, WebSocket telemetry và phát video.
 
 ### 1.2 Tuyên bố hiện thực (No Premature Client Implementation Claims)
 - **Tài liệu này đóng vai trò đặc tả thiết kế và danh mục kiểm thử tích hợp cho Client, KHÔNG khẳng định mã nguồn giao diện Flutter Client đã được hiện thực hoặc kiểm thử hoàn chỉnh.**
-- Giao diện người dùng phải tuân thủ nghiêm ngặt các endpoint đã thực sự tồn tại trong Go Backend (gồm 7 endpoint Stage 4, 6 endpoint quản trị tài khoản & quyền thành viên Gateway, và các API nghiệp vụ/quản trị hiện hữu) và GoTrue Auth; tuyệt đối không giả định hoặc tự sáng tác các endpoint chưa có.
+- Dùng [chỉ mục REST](04_REST_API_CLIENT_CONTRACT.md) cho Go Backend và [tài liệu xác thực](02_AUTHENTICATION_AND_SESSION.md) cho GoTrue. Stage 4 hiện có năm endpoint Digital Twin.
 
 ### 1.3 Phân định bằng chứng kiểm thử (Evidence Status)
 - **Bằng chứng kiểm chứng lịch sử (Historical Test Snapshot):** Bộ kiểm thử E2E cô lập đã từng hoàn tất thực nghiệm 27/27 kịch bản (E01–E27) đạt `PASS` trên hạ tầng kiểm thử cục bộ (`scripts/test-stage2-e2e.sh`, ảnh chụp lịch sử ngày 2026-10-05).
@@ -40,7 +41,7 @@ Tài liệu này cung cấp **danh mục quy chuẩn (checklist) thực tiễn, 
   - **Ranh giới CI và Rollout:** Remote CI trên GitHub Actions và quy trình rollout/restart backend đang chạy CHƯA CHẠY (NOT RUN).
   - **Cập nhật phạm vi lịch sử:** Các phát biểu lịch sử trước đây ghi nhận "chưa có xóa membership" thuộc phạm vi giai đoạn trước; nay hệ thống đã chính thức bổ sung endpoint thứ sáu `DELETE /v1/admin/gateways/{gateway_id}/users/{user_id}` dành cho Platform Admin. Các bằng chứng kiểm thử lịch sử cũ tiếp tục được bảo toàn nguyên trạng.
 - **Ngoại lệ Tồn đọng Chuyển tiếp (Deferred Exceptions & Boundaries):**
-  - WebSocket (`/v1/ws`) tiếp tục trả về `501 Not Implemented` (chờ Stage 7).
+  - WebSocket và phát video đã có contract và kiểm thử backend local; cả hai opt-in. Kết quả triển khai từng môi trường cần xác nhận riêng.
   - Điều khiển thiết bị lâu bền (`desired_state`, downlink commands, transactional outbox) đã hoàn thành và kiểm chứng cục bộ ở Giai đoạn P3 trên môi trường cô lập; deployment mặc định tiếp tục tắt (`STAGE5_ENABLED=false`) chờ live rollout.
   - API Reset credential có giám sát vẫn giữ rào chắn fail-closed `503 Service Unavailable` (`denyOnlyResetPrerequisite{}`).
 *Lưu ý an toàn:* Tuyệt đối không tuyên bố hệ thống sẵn sàng vận hành sản xuất (production-ready) hoặc client Flutter đã hoàn tất khi các cổng nghiệm thu nghiệp vụ và phần cứng thực tế chưa diễn ra. Không suy diễn bất kỳ cập nhật nào trên Flutter Client hay bộ kịch bản Bruno.
@@ -49,7 +50,7 @@ Tài liệu này cung cấp **danh mục quy chuẩn (checklist) thực tiễn, 
 
 ## 2. Ranh giới Mạng và Tách biệt Base URL (Network & Base URL Separation)
 
-Client tương tác với hệ sinh thái qua hai miền dịch vụ hoàn toàn tách biệt thông qua Nginx Reverse Proxy:
+Client tách Auth và Business API theo đường dẫn; hai dịch vụ có thể dùng cùng hostname:
 
 ```text
 +-----------------------------------------------------------------------------------+
@@ -76,10 +77,12 @@ Client tương tác với hệ sinh thái qua hai miền dịch vụ hoàn toàn
 2. **Business API Base URL (`/v1`):** Tiếp nhận toàn bộ truy vấn dữ liệu nghiệp vụ, phân quyền và Bản sao số Digital Twin:
    - Danh sách và cảm biến cơ sở (`/v1/gateways`, `/v1/gateways/{gateway_id}/sensors`).
    - Năm endpoint Digital Twin V1.9.1 profile (`/v1/digital-twins`, `/v1/digital-twins/{entity_id}`, `/v1/digital-twins/{entity_id}/attrs`, `/v1/digital-twins/{entity_id}/temporal`, cùng query extension `/v1/digital-twins/{entity_id}?format=simplified`).
-   Đi qua Nginx trực tiếp vào Go Backend.
+    Đi qua Nginx trực tiếp vào Go Backend.
+3. **WebSocket URL:** Dùng `BACKEND_WS_URL` trỏ đến `/v1/ws` qua proxy hỗ trợ Upgrade.
+4. **Playback origin:** Lấy từ URL HTTPS do POST cấp grant trả về. Đây là tuyến byte video riêng; không cho interceptor REST tự chèn bearer hay ghép URL từ `BACKEND_API_BASE_URL`.
 
 ### 2.2 Quy tắc cấm kỵ về bảo mật Token
-- **CẤM truyền token qua URL:** Tuyệt đối không gửi Bearer token hay `user_id` qua URL Query Parameters (ví dụ: `?token=...` hoặc `?user_id=...`). Mọi định danh người dùng phải được Go Backend trích xuất duy nhất từ claim `sub` của JWT.
+- Không gửi **JWT người dùng** hoặc `user_id` để tự khai báo danh tính trong URL. Query `token` của signed URL Stage 8 do backend cấp là chữ ký Storage riêng; player giữ nguyên URL đó, không dùng JWT người dùng thay thế.
 - **CẤM rò rỉ token qua argv và logs:** Tuyệt đối không truyền token qua đối số dòng lệnh (argv), không in token ra console log hoặc ghi log trình duyệt.
 - **Rủi ro LocalStorage XSS trên Web:** Cần lưu ý việc lưu trữ JWT trong `localStorage` của trình duyệt có nguy cơ bị đánh cắp nếu ứng dụng dính lỗ hổng Cross-Site Scripting (XSS). Ưu tiên lưu trữ trong bộ nhớ tạm (in-memory state) kết hợp cơ chế quản lý phiên an toàn.
 
@@ -87,7 +90,9 @@ Client tương tác với hệ sinh thái qua hai miền dịch vụ hoàn toàn
 
 ## 3. Trình tự Gọi API Thực tế và Cấu thành Trang Chi tiết (Actual Endpoint Sequence)
 
-### 3.0 Control Sensor Stage 5 (polling REST)
+### 3.0 Quyền nền tảng và điều khiển Sensor (Stage 5–6)
+
+Sau khi khôi phục hoặc đăng nhập phiên, gọi `GET /v1/me/permissions`. Khi trả `200`, dùng `is_platform_admin` để mở/ẩn menu quản trị; khi `503`, coi quyền chưa xác định và cho người dùng tải lại. Khi đổi tài khoản/đăng xuất, bỏ cờ cũ. Vai trò trên Gateway lấy riêng từ danh sách Gateway; [xem mã lỗi](04_REST_API_CLIENT_CONTRACT.md#61-quyền-nền-tảng-của-người-dùng-hiện-tại).
 
 Với Sensor đã provision, user `owner`/`operator` PATCH desired sampling bằng
 `frequency_hz` decimal, `expected_desired_version` JSON string và một
@@ -98,8 +103,9 @@ list/detail cho terminal state. Chỉ result hợp lệ được backend commit 
 nhận `reported.configuration`; các measurement/sampling observations vẫn là
 quan sát riêng. Low-Hz chỉ hợp lệ khi interval round-half-up vẫn biểu diễn
 được trong `[10,000, 2^53]` µs. `failed`/`timeout` không chứng minh đã áp dụng
-cấu hình; không tự phát lệnh mới để bù timeout. Xem contract nguồn cho ví dụ,
-status/errors và các route cụ thể.
+cấu hình; không tự phát lệnh mới để bù timeout. Poll với khoảng chờ có giới hạn, tránh nhiều request đồng thời cho cùng lệnh; dừng khi terminal hoặc đổi ngữ cảnh.
+
+Khi Stage 6 đã bật, có thể cho `owner`/`operator` bấm hủy một lệnh `pending`. `pending` vẫn có thể đã được reserve; `409 command_not_cancellable` là kết quả bình thường khi chạy đua với dispatch, hãy đọc lại detail. Gửi POST cancel rỗng; `200 cancelled` là kết quả đã commit, còn `503` có thể chưa rõ commit. Không hiển thị rằng thiết bị đã dừng hay hoàn tác. Nếu có reconciliation, hiển thị lineage/decision khi server trả về và reload danh sách để thấy successor; không gộp hai ID thành một lệnh. Xem [request, DTO và mã lỗi](04_REST_API_CLIENT_CONTRACT.md#62-điều-khiển-sensor-và-tra-cứu-lệnh-stage-56).
 
 ### 3.1 Trình tự tuần tự thực tế theo chuẩn ETSI GS CIM 009 V1.9.1 Profile
 Client bắt buộc phải gọi API theo đúng trình tự phân cấp:
@@ -201,7 +207,7 @@ Ngoài endpoint Stage 2 `PUT /v1/gateways/{id}/sensors/{id}` vẫn duy trì tư�
 2. **Quy tắc Allowlist và Phân quyền PATCH:**
    - **Gateway Entity:** Chỉ **Platform Admin** mới được phép PATCH. Mọi tài khoản không phải Admin (kể cả Owner trạm hoặc Non-member) đều bị từ chối với `403 Forbidden` do rào chắn kiểm tra quyền Admin đầu tiên. Cho phép cập nhật `name` (Property string) và `description` (Property string hoặc sentinel `{"description":{"type":"Property","value":"urn:ngsi-ld:null"}}` để xóa mô tả). Cấm cập nhật các trường khác.
    - **Sensor Entity:** Chỉ **Gateway Owner** (hoặc Platform Admin) mới được phép PATCH. Operator và Viewer nhận `403 Forbidden`. Non-member gọi sẽ nhận `404 Not Found` (Anti-Enumeration qua kiểm tra quan hệ `user_gateways`). Cho phép cập nhật duy nhất trường `name` (Property chuỗi ký tự bắt buộc, 1..256 bytes, không được rỗng hoặc null). Trường `unit` là **bất biến (strictly immutable)**, không thể sửa đổi qua PATCH.
-   - **Operator & Viewer:** Hoàn toàn **chỉ đọc (Read-only)** đối với thao tác mutation, mọi yêu cầu PATCH đều bị từ chối với `403 Forbidden`.
+   - **Operator & Viewer:** Không được PATCH metadata `/attrs` chỉ nhờ vai trò thành viên. Quyền PATCH sampling của operator là luồng riêng ở §3.0.
 3. **Cơ chế No-op và Cập nhật Timestamp:**
    - Nếu Client gửi PATCH với giá trị trùng khớp hoàn toàn giá trị hiện tại: Server ghi nhận No-op, không chạy SQL UPDATE vô ích, commit thành công và giữ nguyên `updated_at` cũ.
    - Khi có thay đổi thực sự: Server cập nhật bảng quan hệ (`gateways` hoặc `sensors`) và cập nhật `twin_entities.updated_at` thành `statement_timestamp()`.
@@ -235,7 +241,7 @@ Mọi màn hình trên Client phải xử lý đầy đủ các trạng thái sa
 | **`409 conflict`** | Nhận `409 Conflict` (`code: "conflict"`, `code: "owner_transfer_required"`, `code: "self_admin_demotion_forbidden"` hoặc `code: "user_list_capacity_exceeded"`). | - Khi gọi tạo Sensor hoặc Gateway (`POST /v1/digital-twins` hoặc `PUT sensor`) nhưng thực thể đã tồn tại với thông tin khác (`name`, `unit` khác). Hiển thị: *"Thực thể đã tồn tại với thông tin khác. Hệ thống không cho phép ghi đè cấu hình qua lệnh này"*.<br>- Khi gán vai trò (`PUT .../users/{id}`) hoặc thu hồi quyền (`DELETE .../users/{id}`) mà target user đang là `owner` của Gateway (kể cả do xung đột đổi đồng thời): Server trả `code: "owner_transfer_required"`. Hiển thị: *"Không thể xóa hoặc thay đổi quyền của Chủ sở hữu trạm. Vui lòng chuyển quyền sở hữu (transfer owner) sang người khác trước"*. Client làm mới vai trò trước khi thực hiện thao tác tiếp theo.<br>- Khi admin cố tự hạ quyền của chính mình (`code: "self_admin_demotion_forbidden"`).<br>- Khi danh sách người dùng vượt ngưỡng tải tối đa của server (`code: "user_list_capacity_exceeded"`). |
 | **`503 dependency retry`** | Nhận `503 Service Unavailable` (`code: "service_unavailable"`, `code: "dependency_failed"` hoặc `code: "credential_runtime_disabled"`). | Quá thời hạn xử lý cơ sở dữ liệu (`AUTHORIZATION_TIMEOUT`), timeout truy vấn dữ liệu lớn, database tạm thời gián đoạn, rào chắn khởi động chưa xong, hoặc tính năng credential bị tắt. Hiển thị *"Hệ thống bận hoặc dịch vụ tạm thời gián đoạn, vui lòng thử lại sau"*, cung cấp nút Thử lại (Retry) kèm giãn cách số mũ. Đối với thao tác mutation như xóa membership, tuyệt đối không blind retry; cần đối soát lại danh sách thành viên trước. |
 | **`500 safe / support request_id`** | Nhận `500 Internal Server Error` (`code: "internal_error"`). | Lỗi máy chủ nội bộ. Server không trả về stack trace. Client **bắt buộc đọc `request_id`** (từ `X-Request-ID` header hoặc payload `error.request_id`) để hiển thị thông báo: *"Đã xảy ra sự cố hệ thống. Mã tra cứu hỗ trợ: `<request_id>`"*. |
-| **`501 feature unavailable`** | Nhận `501 Not Implemented` (`code: "not_implemented"`). | Hiện tại **CHỈ CÒN DUY NHẤT** endpoint WebSocket (`GET /v1/ws`) phản hồi 501. Các API Lịch sử đo lường và Bản sao số Digital Twin **ĐÃ HOẠT ĐỘNG HOÀN TOÀN** trong Stage 4, không còn trả về 501. |
+| **`501 feature unavailable`** | Go trực tiếp trả `501 not_implemented` cho caller có JWT hợp lệ khi WebSocket tắt. | Nginx mặc định trả `404` cho `/v1/ws`. Dùng REST khi môi trường không có realtime. |
 | **`405 developer error`** | Nhận `405 Method Not Allowed` (`code: "method_not_allowed"`). | Lỗi gửi sai phương thức (ví dụ: gửi `PATCH` vào route gốc `/v1/digital-twins/{entity_id}` thay vì `/attrs`). Ghi log lỗi phát triển, không kích hoạt thao tác sai. |
 
 ---
@@ -246,8 +252,8 @@ Mọi màn hình trên Client phải xử lý đầy đủ các trạng thái sa
 - Khi Quản trị viên thay đổi vai trò (ví dụ: từ `viewer` sang `operator`) hoặc thu hồi quyền truy cập trạm trong CSDL PostgreSQL (`public.user_gateways`), **JWT hiện tại của người dùng không cần cấp phát lại**.
 - Thay đổi này có hiệu lực **ngay lập tức trong lần truy vấn CSDL tiếp theo** tại Go Backend sau khi transaction được commit thành công.
 - **Ranh giới thực thi và Không có Push Realtime:**
-  - Trong Stage 4, hệ thống chưa có WebSocket hoạt động (`501 Not Implemented`) để tự động đẩy thông báo đổi quyền xuống Client. Client nhận biết quyền mới khi thực hiện thao tác tải lại dữ liệu (Pull-to-refresh hoặc điều hướng lại). Nếu quyền bị thu hồi, các lệnh gọi tiếp theo sẽ lập tức trả về `404 Not Found` hoặc `403 Forbidden`.
-  - **Không phóng đại việc hủy thực thi (No false execution counts / No instant socket kill):** Việc thu hồi quyền trong CSDL không tự động ngắt kết nối TCP của các request đang bay trong đường truyền và không tự động hủy phiên WebSocket (hiện chưa triển khai). Quyền bị thu hồi được áp dụng chính xác cho các request nghiệp vụ đến sau thời điểm commit. Tuyệt đối không đưa ra các tuyên bố sai lệch về việc hủy tức thời toàn bộ kết nối hay đếm số lượng thực thi không có thật.
+   - REST kiểm tra quyền mới từ lần đọc DB sau commit; tài nguyên ngoài phạm vi có thể trả `404` hoặc `403` tùy route. Gọi lại danh sách và bỏ dữ liệu cũ khi xác nhận mất quyền.
+   - Thu hồi quyền không hủy các HTTP request đang chạy. Khi WebSocket bật, backend kiểm lại membership định kỳ rồi đóng phiên nếu bị thu hồi hoặc không kiểm được; không có thông báo đổi quyền tức thời. Signed URL đã cấp có thể còn hoạt động đến hạn.
 
 ### 5.2 Quản lý Bộ nhớ đệm, Phân trang Header Link và Số nguyên Lớn (Cache, Link Pagination & Precision)
 1. **Chính sách Cache-Control:**
@@ -444,7 +450,7 @@ Thao tác thu hồi quyền thành viên là endpoint thứ sáu trong bộ API 
 6. **Ranh giới Thực thi và Không Hứa hẹn Cơ chế Tức thời (No False Execution Counts & No Instant Revocation Illusion):**
    - Thao tác `DELETE` chỉ thực hiện xóa bản ghi trong bảng cơ sở dữ liệu `public.user_gateways`.
    - Quyền truy cập bị thu hồi có hiệu lực ngay lập tức đối với **mọi yêu cầu nghiệp vụ tiếp theo** được thẩm định sau khi transaction commit thành công (các API đọc dữ liệu như `GET /v1/gateways`, `GET /v1/digital-twins/...` sẽ trả về `200 []` rỗng hoặc `404 Not Found`).
-   - **CẢNH BÁO RANH GIỚI HỆ THỐNG:** Giao diện Client **tuyệt đối không đưa ra các tuyên bố sai lệch** (no false execution counts) rằng hệ thống đã "ngắt kết nối socket phần cứng tức thời", "thu hồi ngay các in-flight HTTP requests đang bay trong đường truyền", hay "hủy phiên WebSocket" (bởi WebSocket `/v1/ws` hiện vẫn đang trả về `501 Not Implemented` và hệ thống chưa có cơ chế push thu hồi realtime).
+   - Chỉ báo đã thu hồi membership. Không suy ra việc request đang chạy hoặc socket đã bị ngắt ngay; WebSocket có recheck định kỳ và signed URL đã cấp có TTL riêng.
 
 #### E. Tuyên bố Hiện thực (No Premature Flutter Implementation Claims)
 Các mô tả biểu mẫu, quy trình và hành vi trên là đặc tả chuẩn hóa hành vi và hướng dẫn tích hợp giao diện client. Hệ thống **KHÔNG khẳng định mã nguồn giao diện Flutter Web hay bộ kịch bản Bruno đã được hiện thực hoặc kiểm thử hoàn chỉnh** ở giai đoạn này.
@@ -519,7 +525,7 @@ Một ứng dụng HTTP Client thông thường (như trình duyệt Web hoặc 
 | **TC-28b: Non-member cố PATCH Sensor** | `Non-member` hoặc `Owner B` gọi trạm A | `PATCH /v1/digital-twins/urn:ngsi-ld:Sensor:gw-a:s1/attrs` | `404` | `code: "not_found"` (Anti-Enumeration) |
 | **TC-29: Admin cập nhật thông tin Gateway (PATCH)** | `Platform Admin` | `PATCH /v1/digital-twins/urn:ngsi-ld:Gateway:gw-a/attrs` (body Property fragment) | `200` | Cập nhật thành công siêu dữ liệu trạm (xóa mô tả qua `urn:ngsi-ld:null`) |
 | **TC-30: Người dùng không phải Admin cố PATCH Gateway** | `Owner A` / `Operator` / `Viewer` / `Non-member` | `PATCH /v1/digital-twins/urn:ngsi-ld:Gateway:gw-a/attrs` | `403` | `code: "forbidden"`, `message: "access denied"` (Kiểm tra Admin trước) |
-| **TC-31: Gọi WebSocket chưa triển khai** | Có JWT hợp lệ bất kỳ | `GET /v1/ws` | `501` | `code: "not_implemented"` |
+| **TC-31: WebSocket ở profile mặc định** | Qua Nginx mặc định; thử Go trực tiếp với JWT hợp lệ nếu cần | `GET /v1/ws` | `404` qua Nginx; `501` từ Go khi tắt | Client fallback REST, không lặp reconnect |
 | **TC-32: Platform Admin xóa membership hợp lệ (Operator/Viewer)** | `Platform Admin` | `DELETE /v1/admin/gateways/gw-a/users/{target_uuid}` | `204` | Không có body (204 No Content), xóa đúng dòng membership trong `user_gateways`; không parse JSON |
 | **TC-33: Platform Admin xóa membership khi target là Owner** | `Platform Admin` | `DELETE /v1/admin/gateways/gw-a/users/{owner_uuid}` | `409` | `code: "owner_transfer_required"`, server từ chối xóa, yêu cầu chuyển owner trước |
 | **TC-34: Platform Admin xóa membership vắng mặt (No-op)** | `Platform Admin` | `DELETE /v1/admin/gateways/gw-a/users/{non_member_uuid}` | `204` | Không có body, no-op thành công vì Gateway tồn tại và target không có membership |
@@ -833,7 +839,7 @@ class Stage4IntegrationController {
 
 ---
 
-## 11. Ranh giới Tính năng Chưa triển khai (Future Roadmap Features Boundary)
+## 11. Tích hợp WebSocket và trình phát video
 
 Nhằm đảm bảo sự nhất quán với toàn bộ tài liệu hệ thống và phạm vi phân đoạn kiến trúc, các mốc tính năng được phân định rõ ràng như sau:
 
@@ -846,20 +852,60 @@ Nhằm đảm bảo sự nhất quán với toàn bộ tài liệu hệ thống 
 - Cập nhật siêu dữ liệu thực thể qua Property fragment (`PATCH /v1/digital-twins/{entity_id}/attrs`).
 *(Lưu ý: Bốn route cũ `/v1/telemetry/history`, `/{id}/state`, `/{id}/history`, `PATCH /{id}` đã bị thu hồi hoàn toàn, trả về 404 hoặc 405).*
 
-### 11.2 Các tính năng CHƯA TRIỂN KHAI (Future Roadmap Stages)
-Theo lộ trình kiến trúc hệ thống (`AGENTS.md` và `Backend_summary_plan.md`), các tính năng dưới đây **chưa được kích hoạt** ở tầng người dùng:
+### WebSocket telemetry Stage 7
 
-1. **Giai đoạn 5 (Stage 5 / P3) — Điều khiển Bản sao số Digital Twin:**
-   - Đã hoàn thành và kiểm chứng E2E cục bộ ở P3 trên môi trường thử nghiệm: `PATCH /v1/digital-twins/{entity_id}/desired-state` (tần số thập phân `0 < Hz <= 100`, quyền `owner`/`operator`), nhận `202 Accepted` hoặc `200 OK` (no-op unchanged).
-   - Tra cứu lệnh qua `GET /v1/digital-twins/{entity_id}/commands` và chi tiết `.../commands/{command_id}` (không thêm POST command riêng).
-   - Cấu hình xác nhận nằm tại `reported.configuration`, tách biệt với quan trắc viễn trắc. Môi trường triển khai chung tiếp tục giữ `STAGE5_ENABLED=false` chờ rollout.
-2. **Giai đoạn 6 (Stage 6) — Bộ điều phối đối soát lệnh (Command Reconciliation Worker):**
-   - Tự động đối soát trạng thái mong muốn (`desired_state`) và trạng thái thực tế (`reported_state`).
-   - Quản lý vòng đời lệnh (`pending`, `published`, `acknowledged`, `succeeded`, `failed`, `timeout`).
-3. **Giai đoạn 7 (Stage 7) — Truyền phát thời gian thực qua WebSocket:**
-   - API WebSocket (`GET /v1/ws`) hiện tại tiếp tục phản hồi `501 Not Implemented`.
-   - Client tuyệt đối không giả lập kết nối realtime.
-4. **Giai đoạn 8 (Stage 8) — Lưu trữ và Tải lên Tệp Đa phương tiện:**
-   - Tải lên hình ảnh qua Supabase Storage private bucket và URL ký trước (Signed URLs).
+**Kết nối lần đầu.** `GET /v1/ws` là HTTP Upgrade tới `BACKEND_WS_URL`, ví dụ `wss://api.example.com/v1/ws`. Môi trường phải bật `WEBSOCKET_ENABLED=true`, có proxy opt-in chuyển tiếp Upgrade, và có origin của Flutter Web trong `CORS_ALLOWED_ORIGINS` (Go kiểm khi handshake). Qua Nginx mặc định `/v1/ws` bị chặn `404`. Chọn `wss://` nếu trang chạy HTTPS. Với `web_socket_channel`, tạo socket bằng JWT từ phiên Supabase hiện tại:
 
-Client tuyệt đối không xây dựng logic giả lập các luồng dữ liệu trên cho đến khi các Giai đoạn phát triển tương ứng được nghiệm thu chính thức.
+```dart
+final channel = WebSocketChannel.connect(
+  Uri.parse(backendWsUrl),
+  protocols: ['iot.telemetry.v1', 'bearer.$accessToken'],
+);
+await channel.ready;
+```
+
+Browser tự gửi `Sec-WebSocket-Protocol`; không gửi JWT trong query hoặc trong bản tin sau khi đã mở socket. Thành công là `101 Switching Protocols` và giao thức được chọn là `iot.telemetry.v1` (server không echo `bearer.<JWT>`). Native có thể dùng `Authorization: Bearer <JWT>` cùng subprotocol ứng dụng; không kết hợp hai cách truyền JWT. Nghe stream và gắn xử lý `onError`/`onDone` ngay khi mở; chờ `ready` trước khi gửi subscribe, rồi chờ ACK của từng `request_id` trước khi hiển thị đã đăng ký:
+
+```json
+{"protocol_version":1,"request_id":"sub-1","action":"subscribe","targets":[{"gateway_id":"gateway_001","sensor_id":"sensor_001"}]}
+```
+
+`targets` có thể chỉ có `gateway_id`, thêm `sensor_id`, hoặc dùng `entity_id` URN Gateway/Sensor. Gửi `action:"unsubscribe"` theo cùng cấu trúc khi bỏ một filter. Tối đa 16 targets/request, `request_id` ≤ 64 ký tự; mặc định 16 bộ lọc/phiên, 10 bản tin điều khiển/giây, frame điều khiển ≤ 4.096 byte (môi trường có thể cấu hình thấp hơn). ACK có `message_type:"ack"` và phản chiếu `request_id`, `action`, `targets`; `message_type:"error"` kèm `error_code` (ví dụ `UNAUTHORIZED`, `RATE_LIMIT_EXCEEDED`, `INVALID_TARGET`) và có thể có `request_id`. Từ chối subscription theo membership không phải lỗi phiên JWT.
+
+`message_type:"telemetry"` chứa một batch đã commit gồm `entity_id`, `gateway_id`, `sensor_id`, `message_id`, `boot_id`, `first_sequence` **dạng chuỗi**, `sample_count`, `measured_at`, `sample_interval_us`, `samples`. Không dùng socket này để chờ command status. Giữ buffer giới hạn và cập nhật UI theo batch; ACK subscribe không xác nhận lịch sử đã được tải.
+
+| HTTP khi bắt tay | Ý nghĩa và xử lý |
+|---|---|
+| `101` | Đã mở; kiểm subprotocol rồi đăng ký mục tiêu. |
+| `400` / `426` | HTTP Upgrade/protocol của client hoặc reverse proxy không hợp lệ; kiểm cấu hình trước khi thử lại. |
+| `401` | JWT thiếu/sai/hết hạn hoặc cách truyền JWT không hợp lệ. Dùng phiên Auth mới trước khi nối lại. |
+| `403` | Origin không được phép hoặc bị proxy từ chối. Kiểm cấu hình, không lặp retry. |
+| `404` / `501` | `404` ở Nginx mặc định; Go trực tiếp trả `501` cho JWT Bearer hợp lệ khi WebSocket tắt. Dùng REST nếu môi trường chưa bật. |
+| `431` | Header vượt giới hạn. |
+| `503` | Ví dụ backend đã đạt giới hạn session hoặc đang dừng; retry có backoff nếu môi trường có realtime. |
+
+Flutter Web có thể chỉ nhận lỗi kết nối chung hoặc close `1006`; không giả định đọc được HTTP status, JSON lỗi hoặc close frame qua browser API. Khi cần chẩn đoán, xem riêng request Upgrade trong Network. Phân biệt lỗi trước Upgrade với bản tin `error` sau Upgrade.
+
+**Reconnect và tải bù**
+
+1. Khi stream lỗi/đóng, đánh dấu realtime gián đoạn; giải phóng socket/listener cũ và giữ tối đa một lịch reconnect. Backoff tăng dần, có jitter và giới hạn (ví dụ 1–30 giây). Dừng khi rời màn hình không còn subscriber, đăng xuất, mất quyền hoặc đã biết profile tắt. Đừng reset backoff ngay khi socket vừa mở rồi lại đóng.
+2. Trước mỗi lần mở, đọc JWT hiện hành; nếu sắp/hết hạn, dùng refresh single-flight của Supabase rồi nối bằng JWT mới. Không có refresh trong socket. Membership bị kiểm lại định kỳ; nếu socket đóng và REST/xác thực subscription cho thấy đã mất quyền, bỏ dữ liệu Gateway đó và không resubscribe.
+3. Tạo socket mới và **gửi lại** các subscription còn cần; backend không giữ subscription qua reconnect. Sau ACK, giữ tạm batch mới trong buffer có giới hạn và tải lịch sử thiếu/dễ thiếu bằng `GET /v1/digital-twins/{entity_id}/temporal?attrs=measurement&timerel=between&timeAt=<UTC_Z>&endTimeAt=<UTC_Z>`. Khi vào màn hình lần đầu cũng có thể dùng cách này để nạp cửa sổ lịch sử ban đầu.
+4. Chia catch-up thành cửa sổ thời gian/điểm có giới hạn. Cập nhật lại các cửa sổ liên quan nếu có batch đến muộn; không nối dữ liệu mù theo timestamp. Temporal tuples thiếu định danh nguồn của batch nên timestamp không đủ để dedup chính xác; giữ các điểm phân biệt có cùng timestamp. Nếu buffer tràn, coi đó là khoảng trống và tải lại cửa sổ. Không giả định có replay, khung `gap`, tổng thứ tự hay exactly-once.
+
+Xem [giao thức WS và ví dụ REST catch-up](../protocols/websocket-v1.md).
+
+### Phát video Stage 8
+
+1. **Nạp danh sách** trên API origin bằng `GET /v1/gateways/{gateway_id}/media`. Giữ `media_id` để chọn clip. Hiển thị `[]` là chưa có clip sẵn sàng, follow `Link` cho các trang tiếp theo. Khi đổi trạm, hủy request cũ và bỏ trạng thái phân trang/clip cũ.
+2. **Xin signed URL theo nhu cầu.** Khi người dùng chọn Play, gửi `POST /v1/gateways/{gateway_id}/media/{media_id}/playback-url` với body rỗng và JWT người dùng. `200` trả `url`, `expires_at`; chỉ giữ trong bộ nhớ. Kiểm là HTTPS, đúng playback origin được phép của môi trường (nếu client có allowlist), path clip khớp ID; không sửa query token. Xem [DTO và mã lỗi](04_REST_API_CLIENT_CONTRACT.md#63-danh-sách-và-phát-video-stage-8).
+3. **Stream trực tiếp lên trình duyệt.** Gán `url` nguyên văn vào nguồn `<video>` (hoặc `VideoPlayerController.networkUrl(Uri.parse(url))` trên Flutter Web, khởi tạo controller và `dispose` khi đổi clip). Không gửi `Authorization`, `apikey`, tải cả MP4 qua Dio thành blob hoặc probe bằng HEAD. Browser tự gửi GET/Range tới **playback origin**, nhận `200`/`206` và tua theo khả năng của player. Playback qua `<video>` trực tiếp khác với `fetch` tự đọc byte/header: nếu dùng cross-origin fetch/CORS mode thì phải cấu hình và kiểm tra CORS ở đúng playback edge. Nếu `play()` bị browser chặn autoplay, giữ nút Play để người dùng bấm.
+4. **Tiếp tục khi URL sắp/hết hạn.** Khi Play/Seek cần tải thêm và gần `expires_at` (ví dụ còn < 20 giây), hoặc khi có lỗi media nghi do URL hết hạn, xin grant mới cho cùng clip. Chỉ một POST làm mới tại một thời điểm và tối đa một lần tự phục hồi cho sự cố phát hiện tại. Ghi vị trí cần tua và trạng thái play/pause; thay URL, chờ `loadedmetadata` (hoặc controller mới `initialize()` xong), khôi phục vị trí đúng một lần rồi `play()` nếu trước đó đang phát. Không cấp lại URL định kỳ khi pause/idle; có thể có khoảng chờ buffer ngắn.
+5. **Tách lỗi grant và lỗi tải video.** `401` ở POST xử lý theo phiên Auth; `404` từ API thì ngừng xin URL cho clip đó và làm mới danh sách nếu cần; `502`/`503` ở POST báo lỗi cấp grant. POST `200` nhưng GET `502` là lỗi ở tuyến phát, không phải bằng chứng JWT sai. Với player error, chỉ thử lại có giới hạn; sau đó hiển thị “Không thể phát video” và cho thử thủ công. Hủy request/dọn controller và URL khi đổi clip, đổi Gateway hoặc logout; bỏ response đến muộn. Không log signed URL, kể cả trong thông báo lỗi hoặc analytics.
+
+Ví dụ chạy được trên trình duyệt: [HTML/JS playback](../examples/media-playback/index.html). Đây là mẫu tham chiếu; không phải bằng chứng Flutter Web đã tích hợp.
+
+**Ca kiểm thử khi triển khai Flutter Web:**
+
+- WS: kết nối nhận `101`, subscribe nhận ACK và telemetry; ngắt mạng rồi mở lại, xác nhận có socket mới, subscribe lại và gọi temporal bù. Thử JWT hết hạn, Gateway ngoài phạm vi và proxy mặc định.
+- Media: thử danh sách rỗng, có trang tiếp, viewer được cấp URL và tài khoản ngoài phạm vi nhận `404`. Trong Network, kiểm POST đi tới API, GET/Range đi tới playback origin; thử tua ra ngoài vùng đệm và tua sau khi URL hết hạn, xác nhận player thay URL và khôi phục vị trí. Đổi clip/đăng xuất trong lúc POST đang chạy, xác nhận response cũ không đổi nguồn player.

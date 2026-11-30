@@ -1,6 +1,6 @@
 # Tài liệu Client — 02: Cơ chế Xác thực và Quản lý phiên làm việc trên Flutter Web (Authentication & Session Management)
 
-**Cập nhật:** 2026-10-19
+**Cập nhật:** 2026-11-30
 **Dự án:** IoT Gateway–Server Platform (Đồ án 1 — ET3290)  
 **Tài liệu tham chiếu chuẩn:** [`../../AGENTS.md`](../../AGENTS.md), [`01_OVERVIEW_AND_ARCHITECTURE.md`](01_OVERVIEW_AND_ARCHITECTURE.md), [`07_ADMIN_API_CLIENT_CONTRACT.md`](07_ADMIN_API_CLIENT_CONTRACT.md), [`08_API_INTEGRATION_AND_STATE_HANDLING.md`](08_API_INTEGRATION_AND_STATE_HANDLING.md), [`../backend/stage-2-task-2.2-authentication.md`](../backend/stage-2-task-2.2-authentication.md), [`../backend/stage-2-task-2.2A-centralized-accounts.md`](../backend/stage-2-task-2.2A-centralized-accounts.md), [`../backend/admin-users-and-gateway-membership.md`](../backend/admin-users-and-gateway-membership.md), [`../../../docs/backend_plan/admin_users_and_gateway_membership_detailed_plan.md`](../../../docs/backend_plan/admin_users_and_gateway_membership_detailed_plan.md).
 
@@ -18,8 +18,8 @@ Trong kiến trúc của nền tảng IoT Gateway–Server, ứng dụng **Flutt
 2. **Ranh giới Phân quyền nghiệp vụ (Business Authorization Layer) — Go Backend:**
    - **Base URL:** `${API_URL}/v1/*` (được định tuyến qua Nginx Reverse Proxy trực tiếp tới Go Modular Monolith).
    - **Nhiệm vụ:** Cung cấp API nghiệp vụ (Gateway, Sensor, Lịch sử đo TimescaleDB, WebSocket stream, Media metadata và Digital Twin).
-   - **Cơ chế xác minh:** Go Backend **không** gọi ngược lại dịch vụ Supabase Auth trong từng request nhằm triệt tiêu độ trễ mạng và loại bỏ điểm nghẽn phụ thuộc. Thay vào đó, Go Backend tự thẩm định chữ ký JWT tại chỗ (**Local HS256 Verification**) với khóa đối xứng bí mật được chia sẻ an toàn ở tầng máy chủ (`SUPABASE_JWT_SECRET`).
-   - Sau khi xác minh danh tính người dùng (`sub` claim dạng UUID), Go Backend kiểm tra quyền hạn nghiệp vụ trên tài nguyên dựa trên bảng quan hệ `user_gateways` (`owner`, `operator`, `viewer`) hoặc bảng `platform_admins` trong PostgreSQL. Go Backend hoàn toàn độc lập và **không** quản lý hay cung cấp API CRUD tài khoản người dùng.
+   - **Cơ chế xác minh:** Go Backend tự xác minh JWT theo chế độ HS256 hoặc RS256/JWKS ở máy chủ, không gọi GoTrue để đối chiếu session trên mỗi request.
+   - Go Backend xác minh danh tính (`sub` UUID), rồi kiểm quyền theo `user_gateways` hoặc `platform_admins`. GoTrue giữ định danh và phiên; Go Backend có [API quản trị tài khoản và thành viên giới hạn](07_ADMIN_API_CLIENT_CONTRACT.md).
 
 ```text
 +-----------------------------------------------------------------------------------+
@@ -43,8 +43,8 @@ Trong kiến trúc của nền tảng IoT Gateway–Server, ứng dụng **Flutt
 |              (GoTrue)              |     |           (Modular Monolith)           |
 +-----------------+------------------+     +-------------------+--------------------+
                   |                                            |
-                  | 2. Cấp Session                             | 4. Local HS256 Verify
-                  |    - access_token (HS256)                  |    & Check Membership
+                   | 2. Cấp Session                             | 4. JWT Verify
+                   |    - access_token                          |    & Check Membership
                   |    - refresh_token                         |    (bảng user_gateways /
                   v                                            |     platform_admins)
 +------------------------------------+                         v
@@ -104,13 +104,13 @@ Căn cứ theo kiến trúc quy định tại `AGENTS.md` (Mục 6.5) và kết 
 - **Ranh giới bảo mật khóa hạ tầng đặc quyền (`SUPABASE_SERVICE_ROLE_KEY`):**
   - Khóa `service_role` chỉ tồn tại ở tầng server nội bộ, **TUYỆT ĐỐI KHÔNG chia sẻ cho client**.
   - Client của Platform Admin chỉ gửi token JWT cá nhân thông thường (`role: "authenticated"`). Go Backend tự xác thực quyền admin trong CSDL PostgreSQL trước khi sử dụng `service_role` key gọi sang GoTrue Admin API.
-  - Nếu khóa `SUPABASE_SERVICE_ROLE_KEY` chưa được cấu hình, server vẫn khởi động bình thường (không làm đổ vỡ tiến trình backend); bốn endpoint quản trị CSDL vẫn hoạt động, chỉ riêng `POST /v1/admin/users` (CreateUser) trả về HTTP 503 `service_unavailable`.
+   - Nếu khóa `SUPABASE_SERVICE_ROLE_KEY` chưa được cấu hình, các route quản trị chỉ dùng DB vẫn hoạt động; `POST /v1/admin/users` trả `503 service_unavailable`.
 - **Nguồn chân lý của tên hiển thị (`full_name`):**
   - Trigger `on_auth_user_created` (được tạo bởi migration 4 sau khi GoTrue khởi tạo bảng `auth.users`) tự động sao chép `full_name` vào bảng `public.profiles` khi tài khoản được tạo.
   - Khi tên được cập nhật qua `PATCH /v1/admin/users/{user_id}`, `public.profiles.full_name` là nguồn chân lý duy nhất cho toàn bộ hệ thống; client và backend không fallback về Auth metadata.
 - **Giới hạn phạm vi quản trị tài khoản (Bounded Account CRUD Scope):**
-  - Chức năng quản trị tài khoản qua Go Backend chỉ bao gồm 5 thao tác: tạo tài khoản, đọc danh sách người dùng kèm quyền trạm, đổi tên hiển thị/quyền admin, gán quyền operator/viewer và chuyển owner trạm.
-  - **NGOÀI PHẠM VI:** Không có API xóa tài khoản (`Delete`), khóa/ban tài khoản, đổi email, đổi mật khẩu, reset mật khẩu, gửi email lời mời (invitations), hay xóa membership hoàn toàn.
+   - Sáu thao tác: tạo tài khoản, đọc danh sách kèm quyền trạm, đổi tên hiển thị/quyền admin, gán `operator`/`viewer`, chuyển `owner`, và thu hồi membership `operator`/`viewer`.
+   - Go API không cung cấp xóa/khóa tài khoản Auth, đổi email, đổi/reset mật khẩu hay gửi lời mời.
 - **Xử lý sự cố mạng & Timeout khi tạo tài khoản (Supervised Reconcile, No Blind Retry):**
   - Nếu request `POST /v1/admin/users` gặp timeout hoặc lỗi 503, backend **không tự động xóa tài khoản** (để bảo toàn kiểm toán).
   - Phía Client/Admin **tuyệt đối không gửi lại request ngay lập tức (no blind retry)**.
@@ -132,7 +132,7 @@ User (Web Browser)       Flutter Web Client        Nginx / Envoy Gateway        
      |                           |   ?grant_type=password    |-- Chuyển tiếp tới GoTrue -->|
      |                           |   Header apikey: <anon>   |                             |
      |                           |   Body: {email, password} |                             |-- Kiểm tra mật khẩu (bcrypt)
-     |                           |                           |<-- 200 OK (access+refresh)--|-- Sinh JWT HS256 hợp lệ
+     |                           |                           |<-- 200 OK (access+refresh)--|-- Sinh JWT hợp lệ
      |                           |<-- 200 OK (Session) ------|                             |
      |                           |                                                         |
      |                           |-- Lưu Session vào Web Storage (localStorage)           |
@@ -182,14 +182,14 @@ Phản hồi thất bại từ GoTrue (`400 Bad Request`):
 ```
 *Lưu ý:* Cấu trúc lỗi này là của GoTrue, khác với chuẩn `APIErrorEnvelope` của Go Backend.
 
-### 3.3. Quy chuẩn thẩm định JWT tại Go Backend (Local HS256 Verification)
+### 3.3. Thẩm định JWT tại Go Backend
 
-Go Backend thẩm định nghiêm ngặt tính hợp lệ của `access_token` tại file `src/internal/auth/verifier.go`. Client cần nắm rõ các tiêu chí kiểm tra:
+Flutter Web gửi `access_token` do GoTrue cấp theo cùng cách cho cả hai chế độ. Backend chọn **một** chế độ qua cấu hình:
 
-1. **Thuật toán ký:** Bắt buộc là `HS256` đối xứng (`jwt.SigningMethodHS256`). Mọi thuật toán khác (`none`, `RS256`, `ES256`, `HS512`) đều bị từ chối lập tức.
-2. **Khóa bí mật:** Go Backend sử dụng `Secret` cấu hình từ biến môi trường máy chủ (độ dài tối thiểu 32 ký tự). Client tuyệt đối không được biết khóa này.
-3. **Không dùng JWKS:** Go Backend **không** gọi endpoint JWKS hay tải public key từ mạng. Mọi xác nhận là tính toán cục bộ bằng HMAC-SHA256.
-4. **Đối chiếu Claims bắt buộc trong Payload:**
+- `SUPABASE_JWT_MODE=hs256` (mặc định): kiểm HS256 bằng secret phía server.
+- `SUPABASE_JWT_MODE=rs256`: kiểm RS256 bằng public key theo `kid` từ JWKS được cấu hình; không fallback HS256. `GET /auth/v1/.well-known/jwks.json` là endpoint công khai để kiểm tra bộ khóa (`200 {"keys":[...]}`; có thể rỗng với cấu hình chỉ HS256). Flutter Web không cần gọi JWKS để đăng nhập hay để cấp quyền.
+
+**Claims được kiểm tra ở server:**
 
 | Claim | Yêu cầu của Go Backend Verifier | Hành vi xử lý |
 |---|---|---|
@@ -200,7 +200,11 @@ Go Backend thẩm định nghiêm ngặt tính hợp lệ của `access_token` t
 | `exp` | Bắt buộc (Unix timestamp) | Kiểm tra thời hạn sống. Cho phép độ lệch đồng hồ (`ClockSkew`) tối đa theo cấu hình máy chủ (từ 0s đến 5 phút, mặc định thử nghiệm 30s). |
 | `iat` | Bắt buộc (Unix timestamp) | Thời điểm phát hành token. Không được nằm trong tương lai (có tính clock skew). |
 
-Nếu bất kỳ tiêu chuẩn nào ở trên không thỏa mãn, Go Backend từ chối request với mã `401 Unauthorized`.
+Nếu xác thực không thành công, Go Backend trả `401`. Sau khi có phiên, gọi [`GET /v1/me/permissions`](04_REST_API_CLIENT_CONTRACT.md#61-quyền-nền-tảng-của-người-dùng-hiện-tại) để đọc `is_platform_admin` từ DB; không suy ra quyền nền tảng từ nội dung JWT.
+
+### 3.4. Đọc tài khoản Auth hiện tại
+
+`supabase.auth.getUser()` tương ứng `GET /auth/v1/user` qua Supabase API Gateway (`apikey` là anon key, `Authorization: Bearer <access_token>`). `200` trả đối tượng GoTrue User, gồm `id`, email nếu có và metadata; API này không trả quyền nghiệp vụ của Go. GoTrue v2.196.0 có thể trả `401` khi thiếu Bearer, `403` khi JWT không còn hợp lệ hoặc session không tồn tại, và `400` nếu claim hoặc audience không hợp lệ. Xử lý lỗi theo SDK Auth; không áp dụng envelope lỗi của Go Backend.
 
 ---
 
@@ -259,7 +263,7 @@ Trong quá trình tương tác với Go Backend API, nếu xảy ra lỗi `401 U
 
 ### 5.1. Định dạng Header chuẩn
 
-Mọi yêu cầu gửi tới Go Backend (`/v1/*`) bắt buộc phải đính kèm `access_token` trong HTTP Header theo chuẩn RFC 6750:
+Gửi `access_token` trong HTTP Header theo RFC 6750 cho các REST API Go được bảo vệ. `/v1/health` công khai; [handshake WebSocket trên browser](08_API_INTEGRATION_AND_STATE_HANDLING.md#websocket-telemetry-stage-7) dùng subprotocol; [signed GET của player](08_API_INTEGRATION_AND_STATE_HANDLING.md#phát-video-stage-8) không dùng JWT người dùng.
 
 ```http
 GET /v1/gateways HTTP/1.1
@@ -299,7 +303,7 @@ Go Backend áp dụng các mã lỗi khác nhau tùy theo bản chất bảo m�
 
 | Mã HTTP | Thuộc tính `code` | Thuộc tính `message` | Ngữ cảnh trả về | Hành vi Client |
 |---|---|---|---|---|
-| **401 Unauthorized** | `"unauthorized"` | `"authentication required"` | Header Authorization thiếu, token sai định dạng, sai chữ ký HS256 hoặc đã hết hạn. | Thực hiện single-flight refresh token. Nếu thành công thì thử lại request 1 lần; nếu thất bại thì đăng xuất. |
+| **401 Unauthorized** | `"unauthorized"` | `"authentication required"` | Header Authorization thiếu, token sai định dạng, sai chữ ký theo chế độ hiện hành hoặc đã hết hạn. | Thực hiện single-flight refresh token. Nếu thành công thì thử lại request 1 lần; nếu thất bại thì đăng xuất. |
 | **403 Forbidden** | `"forbidden"` | `"insufficient permissions"` | Token hợp lệ nhưng tài khoản không có quyền Platform Admin khi gọi `/v1/admin/*` (`src/internal/auth/admin_middleware.go`). | Giữ nguyên phiên đăng nhập. Hiển thị thông báo: *"Bạn không có quyền thực hiện thao tác này."* |
 | **404 Not Found** | `"not_found"` | `"resource not found"` | Truy cập trạm/cảm biến mà người dùng **không phải là thành viên** trong `user_gateways` (ví dụ: `/v1/gateways/:gateway_id/sensors`). | Giữ nguyên phiên. Go Backend trả về 404 (thay vì 403) đối với Gateway của người khác nhằm ngăn chặn việc dò quét danh sách Gateway trên hệ thống. |
 | **503 Service Unavailable** | `"service_unavailable"` | `"service unavailable"` | Cơ sở dữ liệu quá tải, timeout tra cứu phân quyền hoặc hệ thống kiểm tra readiness thất bại. | Giữ nguyên phiên. Hiển thị thông báo hệ thống bận và cho phép thử lại sau ít phút. |
@@ -311,7 +315,7 @@ Go Backend áp dụng các mã lỗi khác nhau tùy theo bản chất bảo m�
 ### 6.1. Trình tự Đăng xuất trên Client
 
 Khi người dùng nhấn "Đăng xuất" trên Web:
-1. **Ngắt kết nối thời gian thực:** Đóng toàn bộ kết nối WebSocket đang mở tới `/v1/ws` để tránh giữ kết nối thừa.
+1. **Dọn kết nối và video:** Hủy reconnect, đóng WebSocket, dừng player và bỏ signed URL cùng trạng thái quyền đang giữ.
 2. **Gửi yêu cầu hủy phiên tới GoTrue:** Gọi `POST /auth/v1/logout` qua Nginx. GoTrue sẽ xóa session và vô hiệu hóa `refresh_token` trong cơ sở dữ liệu xác thực.
 3. **Dọn dẹp Web Storage:** Xóa sạch `access_token` và `refresh_token` trong `window.localStorage`.
 4. **Xóa State ứng dụng:** Reset toàn bộ bộ nhớ tạm (In-memory State/Bloc/Cubit) về trạng thái ban đầu.
@@ -323,8 +327,8 @@ Một điểm then chốt cần ghi nhận chính xác theo thiết kế kiến 
 > **Thao tác đăng xuất (gọi `/auth/v1/logout` hoặc xóa `localStorage`) KHÔNG làm cho một `access_token` đã phát hành lập tức bị từ chối trên Go Backend trước khi token đó chạm mốc `exp`.**
 
 **Nguyên nhân:**
-- Go Backend thực hiện thẩm định chữ ký số tại chỗ (Local HS256 Verification) và hoàn toàn **không** truy vấn cơ sở dữ liệu của GoTrue trên từng HTTP request.
-- Miễn là `access_token` còn thời hạn (`exp`), đúng chữ ký với `SUPABASE_JWT_SECRET`, đúng `iss`, `aud`, `role`, thì bộ phân tích cú pháp của Go Backend vẫn coi token đó là hợp lệ về mặt toán học.
+- Go Backend xác minh chữ ký theo chế độ đang cấu hình, không kiểm tra session trong GoTrue trên từng HTTP request.
+- Access token còn được chấp nhận trong thời hạn theo `exp`/clock skew nếu chữ ký và các claim vẫn hợp lệ; quyền nghiệp vụ trong DB vẫn được kiểm riêng.
 - **Hệ quả kiến trúc:**
   - Nếu token bị rò rỉ qua kênh không an toàn (XSS, nhật ký mạng), việc người dùng bấm đăng xuất trên trình duyệt không thể lập tức vô hiệu hóa token đó ở phía Go Backend cho tới khi hết hạn.
   - Do đó, việc cấu hình thời gian sống của token ngắn (ví dụ 1 giờ), bảo vệ môi trường Web bằng CSP, không in token ra màn hình console và xóa sạch bộ nhớ client khi đăng xuất là các nguyên tắc bảo mật sống còn.
@@ -616,8 +620,8 @@ Trước khi nghiệm thu tích hợp xác thực client:
 - [x] **Tách biệt Base URL:** Client gọi đúng Supabase Auth Gateway (`/auth/v1/*`) để đăng nhập/refresh và Go Backend (`/v1/*`) để truy xuất dữ liệu nghiệp vụ.
 - [x] **Phân tách khóa & token:** Chỉ dùng `SUPABASE_ANON_KEY` trên client; không đưa `SUPABASE_SERVICE_ROLE_KEY` hay `SUPABASE_JWT_SECRET` vào mã nguồn hoặc môi trường client.
 - [x] **Cấm đăng ký tự do:** Không có màn hình hoặc nút bấm "Đăng ký" trên client. Đã kiểm chứng endpoint `POST /auth/v1/signup` bị GoTrue từ chối với `422 signup_disabled` trong test fixture.
-- [x] **Ranh giới Auth Admin:** Nhận thức rõ ràng việc người dùng có cờ `platform_admin` trong PostgreSQL không thể gọi `/auth/v1/admin/users` bằng human JWT (bị từ chối `403 Forbidden`). Không có API User CRUD trên Go Backend.
-- [x] **Xác thực JWT tại Go Backend:** Go Backend chỉ nhận chữ ký `HS256` với secret chia sẻ, kiểm tra `iss`, `aud`, `role: "authenticated"`, `sub` UUID hợp lệ khác nil và thời hạn `exp` (có tính clock skew); không yêu cầu riêng UUID v4.
+- [x] **Ranh giới Auth Admin:** Platform Admin dùng JWT cá nhân gọi các route quản trị giới hạn `/v1/admin/*`; không dùng JWT đó gọi trực tiếp `/auth/v1/admin/users`.
+- [x] **Xác thực JWT tại Go Backend:** Backend chỉ nhận thuật toán tương ứng chế độ đã cấu hình; kiểm `iss`, `aud`, `role: "authenticated"`, `sub` UUID hợp lệ khác nil và thời hạn token.
 - [x] **Chuẩn hóa Error Envelope:** Xử lý đúng cấu trúc lỗi của Go Backend (`{"error": {"code": "unauthorized", "message": "authentication required", "request_id": "..."}}`) và header `WWW-Authenticate: Bearer`.
 - [x] **Kiểm soát làm mới Token:** Áp dụng single-flight khi refresh token trên client, giới hạn thử lại tối đa 1 lần, không tạo vòng lặp vô hạn.
 - [x] **Phân biệt mã lỗi khi xử lý phiên:** Không tự ý đăng xuất người dùng khi gặp mã lỗi `403 Forbidden` (thiếu quyền) hoặc `503 Service Unavailable` (lỗi tạm thời hạ tầng).
