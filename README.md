@@ -406,6 +406,13 @@ Xem thêm quy trình Task 2.1, backend role và bootstrap platform admin tại [
 
 ### 3.4 Kiểm thử tự động & CI (Continuous Integration)
 
+Khi Go unit test lỗi, `scripts/ci_go_test_guard.py` in tên test thất bại hoặc
+chưa kết thúc, vị trí `file.go:line` có trong source package và nhãn lỗi cố định
+(ví dụ timeout/race/panic). Tên subtest động được ẩn, trừ chẩn đoán Gateway
+simulator legacy; assertion không nhận diện được chỉ giữ vị trí nguồn, không
+in giá trị thực tế. Log thô không được upload và vẫn được cleanup. Đây là
+chẩn đoán bổ sung, không nới điều kiện require-run hoặc PASS/FAIL.
+
 Repository tích hợp kiểm thử qua GitHub Actions (`.github/workflows/ci.yml`), dùng Go **1.27.3**, hiện bao gồm **10 jobs CI độc lập**:
 
 1. **`lint-and-test`**:

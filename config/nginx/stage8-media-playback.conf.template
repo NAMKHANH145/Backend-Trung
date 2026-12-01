@@ -15,6 +15,10 @@ map "$request_method|$playback_cors_origin|$http_access_control_request_method|$
     default 0;
     ~*^OPTIONS\|.+\|GET\|(?:\s*(?:range|if-range)\s*(?:,\s*(?:range|if-range)\s*)*)?$ 1;
 }
+map $uri $playback_corp {
+    default "";
+    "~^/storage/v1/object/sign/media-video/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.mp4$" cross-origin;
+}
 
 server {
     listen 8081;
@@ -42,6 +46,9 @@ server {
     add_header Access-Control-Allow-Headers "Range, If-Range" always;
     add_header Access-Control-Expose-Headers "Content-Range, Content-Length, Accept-Ranges" always;
     add_header Vary "Origin" always;
+    # Signed playback may be embedded by COEP pages, including no-CORS video
+    # requests without Origin. This does not bypass the signed-token check.
+    add_header Cross-Origin-Resource-Policy $playback_corp always;
 
     resolver 127.0.0.11 valid=5s ipv6=off;
     set $supabase_upstream http://kong:8000;
@@ -87,6 +94,7 @@ server {
         proxy_hide_header Access-Control-Allow-Methods;
         proxy_hide_header Access-Control-Allow-Headers;
         proxy_hide_header Access-Control-Expose-Headers;
+        proxy_hide_header Cross-Origin-Resource-Policy;
 
         # Forward only controlled Host/guard and Range/If-Range
         proxy_set_header Host $host;

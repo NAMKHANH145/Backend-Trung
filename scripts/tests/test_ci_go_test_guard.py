@@ -69,6 +69,100 @@ class TestCiGoTestGuard(unittest.TestCase):
         self.assertIn('condition wait timed out', text)
         self.assertNotIn('private-sentinel', text)
 
+    def test_telemetryws_failure_reports_location_without_dynamic_subtest(self):
+        pkg = 'iot-platform/internal/telemetryws'
+        events = [
+            {'Action': 'run', 'Package': pkg, 'Test': 'TestRequired'},
+            {'Action': 'pass', 'Package': pkg, 'Test': 'TestRequired'},
+            {'Action': 'run', 'Package': pkg, 'Test': 'TestTermination/private-sentinel'},
+            {'Action': 'output', 'Package': pkg, 'Test': 'TestTermination/private-sentinel',
+             'Output': '    termination_test.go:59: missing ping evidence token=private-sentinel\n'},
+            {'Action': 'fail', 'Package': pkg, 'Test': 'TestTermination/private-sentinel'},
+            {'Action': 'fail', 'Package': pkg},
+        ]
+        result = subprocess.run(
+            [sys.executable, ci_go_test_guard.__file__, '--input', self._write_jsonl(events),
+             '--require', pkg + ':TestRequired'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Failed test: ' + pkg + ':TestTermination', result.stderr)
+        self.assertIn('termination_test.go:59', result.stderr)
+        self.assertNotIn('private-sentinel', result.stdout + result.stderr)
+
+    def test_any_package_failure_has_bounded_context_not_passed_sibling_output(self):
+        pkg = 'iot-platform/internal/config'
+        events = [
+            {'Action': 'run', 'Package': pkg, 'Test': 'TestRequired'},
+            {'Action': 'pass', 'Package': pkg, 'Test': 'TestRequired'},
+            {'Action': 'run', 'Package': pkg, 'Test': 'TestConfig/passed'},
+            {'Action': 'output', 'Package': pkg, 'Test': 'TestConfig/passed',
+             'Output': '    config_test.go:999: context canceled'},
+            {'Action': 'pass', 'Package': pkg, 'Test': 'TestConfig/passed'},
+            {'Action': 'run', 'Package': pkg, 'Test': 'TestConfig/broken'},
+        ]
+        events += [
+            {'Action': 'output', 'Package': pkg, 'Test': 'TestConfig/broken',
+             'Output': f'    config_test.go:{i}: context deadline exceeded private-sentinel'}
+            for i in range(1, 101)
+        ]
+        events += [{'Action': 'fail', 'Package': pkg, 'Test': 'TestConfig/broken'},
+                   {'Action': 'fail', 'Package': pkg}]
+        ok, diagnostics = ci_go_test_guard.verify_test_log(self._write_jsonl(events), [pkg + ':TestRequired'])
+        text = '\n'.join(diagnostics)
+        self.assertFalse(ok)
+        self.assertIn('Failed test: ' + pkg + ':TestConfig', text)
+        self.assertEqual(text.count('config_test.go:'), ci_go_test_guard.MAX_CONTEXT_LINES)
+        self.assertIn('context deadline exceeded', text)
+        self.assertNotIn('config_test.go:999', text)
+        self.assertNotIn('private-sentinel', text)
+
+    def test_telemetryws_package_crash_names_incomplete_test_and_stack_location(self):
+        pkg = 'iot-platform/internal/telemetryws'
+        for marker, category in (
+            ('panic: test timed out after 10m token=private-sentinel', 'go test timeout'),
+            ('WARNING: DATA RACE private-sentinel', 'data race detected'),
+            ('panic: private-sentinel', 'panic (details withheld)'),
+        ):
+            with self.subTest(category=category):
+                events = [
+                    {'Action': 'run', 'Package': pkg, 'Test': 'TestRequired'},
+                    {'Action': 'pass', 'Package': pkg, 'Test': 'TestRequired'},
+                    {'Action': 'run', 'Package': pkg, 'Test': 'TestHung/private-sentinel'},
+                    {'Action': 'output', 'Package': pkg, 'Output': marker},
+                    {'Action': 'output', 'Package': pkg,
+                     'Output': '\t/private-sentinel/src/internal/telemetryws/runtime_test.go:203 +0x123\n'},
+                    {'Action': 'output', 'Package': pkg,
+                     'Output': '    private_sentinel_test.go:12: secret'},
+                    {'Action': 'fail', 'Package': pkg},
+                ]
+                ok, diagnostics = ci_go_test_guard.verify_test_log(
+                    self._write_jsonl(events), [pkg + ':TestRequired'])
+                text = '\n'.join(diagnostics)
+                self.assertFalse(ok)
+                self.assertIn('Incomplete test at package failure: ' + pkg + ':TestHung', text)
+                self.assertIn(category, text)
+                self.assertIn('runtime_test.go:203', text)
+                self.assertNotIn('private-sentinel', text)
+                self.assertNotIn('private_sentinel', text)
+
+    def test_incomplete_test_context_survives_timeout_without_test_fail_event(self):
+        pkg = 'iot-platform/internal/telemetryws'
+        events = [
+            {'Action': 'run', 'Package': pkg, 'Test': 'TestRequired'},
+            {'Action': 'pass', 'Package': pkg, 'Test': 'TestRequired'},
+            {'Action': 'run', 'Package': pkg, 'Test': 'TestHung'},
+            {'Action': 'output', 'Package': pkg, 'Test': 'TestHung',
+             'Output': 'panic: test timed out after 10m token=private-sentinel'},
+            {'Action': 'output', 'Package': pkg, 'Test': 'TestHung',
+             'Output': '\t/private-sentinel/runtime_test.go:203 +0x123\n'},
+            {'Action': 'fail', 'Package': pkg},
+        ]
+        ok, diagnostics = ci_go_test_guard.verify_test_log(self._write_jsonl(events), [pkg + ':TestRequired'])
+        text = '\n'.join(diagnostics)
+        self.assertFalse(ok)
+        self.assertIn('go test timeout', text)
+        self.assertIn('runtime_test.go:203', text)
+        self.assertNotIn('private-sentinel', text)
+
     def test_mqttcontrol_names_failed_test_without_raw_output_or_subtest_name(self):
         pkg = 'iot-platform/internal/mqttcontrol'
         name = 'TestRuntimeNotifyIsBoundedAndLifecycleSafe'

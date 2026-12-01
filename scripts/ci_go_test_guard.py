@@ -17,9 +17,9 @@ Requirements & Rules:
   * Only test list or package cached output is present (cached pass without explicit test 'run' is rejected).
 - Diagnostics do not print raw Output or unvalidated file paths/specs that may leak secrets or control chars.
 - Validates identifiers without arbitrary control characters; supports Unicode subtest identifiers.
-- Failed gatewaysim tests are named even when they are not mandatory targets.
-- Failed mqttcontrol tests report the top-level Go test name without raw output.
-- Gatewaysim failure context contains only source locations and allowlisted
+- Failed tests in every package report the top-level Go test name (legacy
+  gatewaysim diagnostics retain their subtest names).
+- Failure context contains only repository source locations and allowlisted
   reason labels; dynamic values and unknown messages are withheld, not regex-masked.
 - Exits 0 on success, non-zero on failure.
 """
@@ -48,11 +48,13 @@ VALID_GO_TEST_ACTIONS = {
 DISALLOWED_PKG_NAME_CHARS = set("*?[]()^$+{}\\|~`!@#%&=:;'\",<> ")
 
 GATEWAYSIM_PACKAGE = 'iot-platform/internal/gatewaysim'
-MQTTCONTROL_PACKAGE = 'iot-platform/internal/mqttcontrol'
 MAX_FAILURE_TESTS = 20
 MAX_CONTEXT_LINES = 6
 _TEST_LOCATION = re.compile(
-    r'^\s*((?:ack|batch|config|latency|outbox|scheduler|transport)_test\.go):([0-9]{1,6}):\s*(.*)\s*$'
+    r'^\s*([A-Za-z0-9_]+\.go):([0-9]{1,6}):\s*(.*)\s*$'
+)
+_STACK_LOCATION = re.compile(
+    r'^\s*(?:[^\r\n]*[/\\])?([A-Za-z0-9_]+\.go):([0-9]{1,6})(?: \+0x[0-9a-f]+)?\s*$'
 )
 _SAFE_REASONS = (
     ('panic: test timed out', 'go test timeout'),
@@ -70,12 +72,14 @@ _SAFE_REASONS = (
 )
 
 
-def safe_gatewaysim_context(output):
+def safe_failure_context(output, source_files):
     """Never echo free-form test output, even when no known secret pattern matches."""
     if not isinstance(output, str) or len(output) > 8192:
         return None
     line = output.rstrip('\r\n')
     match = _TEST_LOCATION.fullmatch(line)
+    if match and match[1] not in source_files:
+        return None
     location = f'{match[1]}:{match[2]}: ' if match else ''
     message = match[3] if match else line
     for marker, reason in _SAFE_REASONS:
@@ -83,7 +87,17 @@ def safe_gatewaysim_context(output):
             return location + reason + ' [dynamic details withheld]'
     if match:
         return location + 'assertion/error details withheld (unrecognized message)'
+    stack = _STACK_LOCATION.fullmatch(line)
+    if stack and stack[1] in source_files:
+        return f'{stack[1]}:{stack[2]}: stack location [dynamic details withheld]'
     return None
+
+
+def diagnostic_test_name(pkg, test):
+    if pkg == GATEWAYSIM_PACKAGE:
+        return test[:512]
+    root = test.partition('/')[0]
+    return root if re.fullmatch(r'Test[A-Za-z0-9_]{1,200}', root) else None
 
 
 def is_safe_identifier(val: str) -> bool:
@@ -160,7 +174,7 @@ def verify_test_log(
     """Parse and verify go test -json output.
 
     Returns (success: bool, diagnostics: List[str]).
-    Diagnostics contain only safe identifiers and counts.
+    Diagnostics contain validated identifiers, source locations and fixed categories.
     """
     diagnostics: List[str] = []
 
@@ -204,6 +218,7 @@ def verify_test_log(
     test_actions: Dict[Tuple[str, str], Set[str]] = defaultdict(set)
     pkg_tests: Dict[str, Set[str]] = defaultdict(set)
     failure_context = defaultdict(lambda: deque(maxlen=MAX_CONTEXT_LINES))
+    package_source_files = {}
 
     malformed_lines_count = 0
     invalid_event_count = 0
@@ -246,10 +261,16 @@ def verify_test_log(
 
                 all_seen_packages.add(pkg)
 
-                if pkg == GATEWAYSIM_PACKAGE and action == 'output':
-                    context = safe_gatewaysim_context(event.get('Output'))
-                    if context and context not in failure_context[test]:
-                        failure_context[test].append(context)
+                if action == 'output':
+                    if pkg not in package_source_files:
+                        files = set()
+                        if pkg.startswith('iot-platform/') and is_safe_package_name(pkg):
+                            directory = Path(__file__).resolve().parents[1] / 'src' / pkg[len('iot-platform/'):]
+                            files = {source.name for source in directory.glob('*.go')}
+                        package_source_files[pkg] = files
+                    context = safe_failure_context(event.get('Output'), package_source_files[pkg])
+                    if context and context not in failure_context[(pkg, test)]:
+                        failure_context[(pkg, test)].append(context)
 
                 if test is None:
                     # Package-level event
@@ -274,29 +295,43 @@ def verify_test_log(
     if invalid_event_count > 0:
         diagnostics.append(f"Found {invalid_event_count} invalid event records (type error or unknown action)")
 
-    # MQTT control diagnostics exclude dynamic subtest suffixes and raw output.
-    failed_tests = sorted({
-        (pkg, test if pkg == GATEWAYSIM_PACKAGE else test.partition('/')[0])
-        for (pkg, test), actions in test_actions.items()
-        if 'fail' in actions and (pkg == GATEWAYSIM_PACKAGE or
-                                 pkg == MQTTCONTROL_PACKAGE and re.fullmatch(r'Test\w{1,200}', test.partition('/')[0]))
-    })
-    for pkg, test in failed_tests[:MAX_FAILURE_TESTS]:
-        diagnostics.append(f'Failed test: {pkg}:{test[:512]}')
-        if pkg == GATEWAYSIM_PACKAGE:
-            contexts = failure_context.get(test) or ['error details withheld (no recognized assertion output)']
-            for context in contexts:
-                diagnostics.append(f'  {context}')
+    # Aggregate only failed subtests; successful sibling output is never printed.
+    failed_tests = defaultdict(lambda: deque(maxlen=MAX_CONTEXT_LINES))
+    for (pkg, test), actions in sorted(test_actions.items()):
+        name = diagnostic_test_name(pkg, test)
+        if 'fail' in actions and name:
+            contexts = failed_tests[(pkg, name)]
+            for context in failure_context.get((pkg, test), []):
+                if context not in contexts:
+                    contexts.append(context)
+    for pkg, test in sorted(failed_tests)[:MAX_FAILURE_TESTS]:
+        diagnostics.append(f'Failed test: {pkg}:{test}')
+        contexts = failed_tests[(pkg, test)] or ['error details withheld (no recognized assertion output)']
+        for context in contexts:
+            diagnostics.append(f'  {context}')
     if len(failed_tests) > MAX_FAILURE_TESTS:
         diagnostics.append(f'Additional failed tests omitted: {len(failed_tests) - MAX_FAILURE_TESTS}')
-    if 'fail' in pkg_terminal_actions.get(GATEWAYSIM_PACKAGE, []):
-        incomplete = sorted(test for (pkg, test), actions in test_actions.items()
-                            if pkg == GATEWAYSIM_PACKAGE and 'run' in actions
-                            and not actions.intersection({'pass', 'fail', 'skip'}))
-        for test in incomplete[:MAX_FAILURE_TESTS]:
-            diagnostics.append(f'Incomplete test at package failure: {GATEWAYSIM_PACKAGE}:{test[:512]}')
-        for context in failure_context.get(None, []):
-            diagnostics.append(f'Gatewaysim package context: {context}')
+    for pkg in sorted(all_seen_packages):
+        terminals = pkg_terminal_actions.get(pkg, [])
+        if 'fail' not in terminals and terminals:
+            continue
+        incomplete = defaultdict(lambda: deque(maxlen=MAX_CONTEXT_LINES))
+        for (test_pkg, test), actions in sorted(test_actions.items()):
+            name = diagnostic_test_name(pkg, test)
+            if (test_pkg == pkg and name and 'run' in actions
+                    and not actions.intersection({'pass', 'fail', 'skip'})):
+                contexts = incomplete[name]
+                for context in failure_context.get((pkg, test), []):
+                    if context not in contexts:
+                        contexts.append(context)
+        for test in sorted(incomplete)[:MAX_FAILURE_TESTS]:
+            diagnostics.append(f'Incomplete test at package failure: {pkg}:{test}')
+            for context in incomplete[test]:
+                diagnostics.append(f'  {context}')
+        if len(incomplete) > MAX_FAILURE_TESTS:
+            diagnostics.append(f'Additional incomplete tests omitted: {len(incomplete) - MAX_FAILURE_TESTS}')
+        for context in failure_context.get((pkg, None), []):
+            diagnostics.append(f'Package context: {pkg}: {context}')
 
     # (3) ALL packages that appeared in the log must have terminal pass (or verified no-test exemption)
     for pkg in sorted(all_seen_packages):
