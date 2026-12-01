@@ -2205,6 +2205,7 @@ def run_gateway_media_e2e(fixture, prefix, registry, material, report, secrets_t
         )
     if stage8_local_playback or stage8_local_playback_browser:
         import stage8_playback_support
+        report["phase"] = "playback"
         stage8_playback_support.run_playback_data_plane_integration(
             fixture, prefix, registry, material, media_row, report,
             source_path=source_path, expected_size=expected_size, expected_sha=expected_sha,
@@ -2494,8 +2495,11 @@ def run_fixture(stage8_local_base=False, prepare_stage8_e2e=False,
 """)
         prefix = compose_prefix(fixture, storage_overlay) + ["-f", str(broker_overlay)]
         registry = smoke.ResourceRegistry(fixture)
-        run(prefix + ["config", "--quiet"], fixture, timeout=60)
+        report["phase"] = "compose_config"
+        configured = run(prefix + ["config", "--quiet"], fixture, timeout=60, check=False)
+        require(configured.returncode == 0, "compose_config_rejected")
         report["checks"]["compose_model"] = {"status": "PASS"}
+        report["phase"] = "bootstrap"
         lifecycle = smoke.bootstrap_lifecycle()
         smoke.generate_fixture_tls(fixture)
         media_upload_enabled = fixture.values["MEDIA_UPLOAD_ENABLED"] == "true"
@@ -2506,8 +2510,10 @@ def run_fixture(stage8_local_base=False, prepare_stage8_e2e=False,
             fixture, registry, volume, media_upload_enabled=media_upload_enabled,
         )
         report["checks"]["owned_dynsec_bootstrap"] = {"status": "PASS"}
+        report["phase"] = "backend_build"
         built = run(prefix + ["build", "backend"], fixture, timeout=300, check=False)
         require(built.returncode == 0, "isolated_backend_build_failed")
+        report["phase"] = "compose_startup"
         if stage8_local_base:
             services = list(smoke.fixture_services(fixture)) + ["stage8-media-upload-test-edge"]
             started = run(prefix + ["up", "--detach", "--no-build", "--pull", "never", *services],

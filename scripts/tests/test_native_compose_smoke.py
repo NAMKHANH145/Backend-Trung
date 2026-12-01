@@ -2231,7 +2231,9 @@ class PaperP1Tests(unittest.TestCase):
                 self.assertEqual(fixture.values['MQTT_MICROBATCH_ENABLED'], 'false')
                 for key, value in expected.items():
                     self.assertEqual(fixture.values[key], value, key)
-                self.assertIn('auth_socket:', (fixture.private / 'compose.p2.yml').read_text())
+                self.assertIn('auth_socket:', fixture.override.read_text())
+                self.assertFalse('\nvolumes:' in (fixture.private / 'compose.p2.yml').read_text(),
+                                 'P2 must reuse the auth_socket definition from the common fixture')
                 self.assertIn(str(smoke.PAPER_P0_TEMPLATE), smoke.compose_command(fixture, 'config'))
                 self.assertIn(str(fixture.private / 'compose.p2.yml'), smoke.compose_command(fixture, 'config'))
                 effective = {'services': {'backend': {'environment': dict(fixture.values)}}}
@@ -2862,7 +2864,7 @@ class AssertionTests(unittest.TestCase):
                                   "owner_sensor_retry_status": 200, "db_guarantees_verified": True},
                 "role_http": {"role_cases": {c["label"]: c["status"] for c in cases},
                               "role_snapshot_comparisons": 10}},
-                {"container": 10, "network": 1, "volume": 3})
+                 {"container": 10, "network": 1, "volume": 4})
             smoke.validate_summary(report)
             self.assertFalse(report["http_accepted"])
             self.assertEqual(set(report["evidence"]), {"positive_http_statuses", "role_case_count", "role_denials_verified"})
@@ -2965,7 +2967,7 @@ class AssertionTests(unittest.TestCase):
 
     def test_full_rbac_report_cannot_accept_partial_cases(self):
         with self.assertRaisesRegex(ValueError, "acceptance_incomplete"):
-            smoke.acceptance_summary(None, {}, {"container": 10, "network": 1, "volume": 3})
+            smoke.acceptance_summary(None, {}, {"container": 10, "network": 1, "volume": 4})
 
     def test_jwt_denial_cases_cover_all_conditions_and_targets(self):
         cases = smoke.jwt_http_cases()
@@ -3034,7 +3036,7 @@ class AssertionTests(unittest.TestCase):
                     "jwt_snapshot_comparisons": 6,
                 },
             }
-            cleanup_counts = {"container": 10, "network": 1, "volume": 3}
+            cleanup_counts = {"container": 10, "network": 1, "volume": 4}
             report = smoke.full_http_summary(fixture, evidence, cleanup_counts)
             report["backend_image_id"] = "sha256:mock"
             report["phase"] = "full_http"

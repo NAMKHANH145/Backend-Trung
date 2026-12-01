@@ -213,21 +213,46 @@ func TestRuntimeQueueCapacityIsIndependentOfBatchSize(t *testing.T) {
 	}
 }
 
+type blockedNotifyRepository struct {
+	testRepository
+	entered chan struct{}
+}
+
+func (r *blockedNotifyRepository) PendingControl(ctx context.Context, _ int) ([]uuid.UUID, error) {
+	close(r.entered)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
 func TestRuntimeNotifyIsBoundedAndLifecycleSafe(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
 			cfg := DefaultConfig()
 			cfg.WakeupEnabled = enabled
-			r, err := New(cfg, &testRepository{id: uuid.New()}, &testPublisher{})
+			repo := &blockedNotifyRepository{entered: make(chan struct{})}
+			r, err := New(cfg, repo, immediatePublisher{})
 			if err != nil {
 				t.Fatal(err)
 			}
+			t.Cleanup(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				if err := r.Close(ctx); err != nil {
+					t.Error(err)
+				}
+			})
 			r.Notify() // inert before Start
 			if len(r.wakeup) != 0 {
 				t.Fatal("notifier signaled before runtime start")
 			}
 			if err = r.Start(); err != nil {
 				t.Fatal(err)
+			}
+			// Keep discovery busy so it cannot drain the wake-up channel during the assertion.
+			select {
+			case <-repo.entered:
+			case <-time.After(time.Second):
+				t.Fatal("discovery did not enter the initial scan")
 			}
 			for i := 0; i < 100; i++ {
 				r.Notify()
@@ -241,11 +266,6 @@ func TestRuntimeNotifyIsBoundedAndLifecycleSafe(t *testing.T) {
 			}
 			r.Stop()
 			r.Notify() // must not send to a closed channel or block during shutdown
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			defer cancel()
-			if err = r.Close(ctx); err != nil {
-				t.Fatal(err)
-			}
 		})
 	}
 }

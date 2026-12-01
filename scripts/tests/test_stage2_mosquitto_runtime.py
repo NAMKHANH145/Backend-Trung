@@ -39,7 +39,8 @@ class Contracts(unittest.TestCase):
             store = [v.strip() for v in mounts if '/mosquitto/dynsec' in v or 'mosquitto_dynsec:' in v]
             self.assertEqual(store, ['- ' + expected], f'{name}: native store access contract')
             if name == 'backend':
-                self.assertEqual(len(mounts), 2, 'backend permits only the read-only store and CA')
+                self.assertIn('- auth_socket:/run/iot-auth', [v.strip() for v in mounts])
+                self.assertEqual(len(mounts), 3, 'backend permits only the auth socket volume, read-only store and CA')
         broker_mounts = [v.strip() for v in self.parse_yaml_service_volumes(yaml_text, 'mosquitto')]
         self.assertIn('- ./config/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro', broker_mounts)
         self.assertIn('- ./config/mosquitto/certs:/mosquitto/config/certs:ro', broker_mounts)

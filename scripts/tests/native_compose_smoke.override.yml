@@ -30,6 +30,7 @@
       dockerfile: Dockerfile
       target: backend
     volumes: !override
+      - auth_socket:/run/iot-auth
       - mosquitto_dynsec:/mosquitto/dynsec:ro
       - type: bind
         source: ${MQTT_TLS_CA_SOURCE:?required}
@@ -48,6 +49,8 @@
   supabase-compat-migration:
     tmpfs: ["/var/lib/postgresql/data:rw,noexec,nosuid,nodev,size=1m,mode=0700"]
 volumes: !override
+  auth_socket:
+    labels: {io.iot.native-smoke.run: "${NCS_RUN:?required}", io.iot.native-smoke.role: auth_socket}
   postgres_data:
     labels: {io.iot.native-smoke.run: "${NCS_RUN:?required}", io.iot.native-smoke.role: postgres_data}
   mosquitto_data:

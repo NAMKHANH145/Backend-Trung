@@ -1422,6 +1422,7 @@ def validate_effective_model(fixture, model):
         "nginx": {
             str(ROOT / "config/nginx/nginx.conf.template"): "/etc/nginx/templates/default.conf.template",
             str(ROOT / "config/nginx/stage8-media-playback.conf.template"): "/etc/nginx/templates/stage8-media-playback.conf.template",
+            str(ROOT / "config/nginx/17-configure-websocket.sh"): "/docker-entrypoint.d/17-configure-websocket.sh",
             str(ROOT / "config/nginx/18-validate-playback-key.envsh"): "/docker-entrypoint.d/18-validate-playback-key.envsh",
         },
         "postgres": {str(ROOT / "migrations"): "/docker-entrypoint-initdb.d"},
@@ -1446,7 +1447,8 @@ def validate_effective_model(fixture, model):
     volume_mounts = {
         "postgres": {("postgres_data", "/var/lib/postgresql/data", False)},
         "mosquitto": {("mosquitto_dynsec", "/mosquitto/dynsec", False), ("mosquitto_data", "/mosquitto/data", False)},
-        "backend": {("mosquitto_dynsec", "/mosquitto/dynsec", True)}}
+        "backend": {("mosquitto_dynsec", "/mosquitto/dynsec", True), ("auth_socket", "/run/iot-auth", False)},
+        "nginx": {("auth_socket", "/run/iot-auth", True)}}
     dependencies = {
         "postgres": {}, "mosquitto": {},
         "supabase-role-provisioner": {"postgres": "service_healthy"},
@@ -1471,8 +1473,6 @@ def validate_effective_model(fixture, model):
             str(fixture.private / 'p2-tls'): '/etc/nginx/p2-tls',
         }
         volume_mounts['auth-socket-init'] = {('auth_socket', '/run/iot-auth', False)}
-        volume_mounts['backend'].add(('auth_socket', '/run/iot-auth', False))
-        volume_mounts['nginx'] = {('auth_socket', '/run/iot-auth', True)}
         dependencies['auth-socket-init'] = {}
         dependencies['backend'].update({'supabase-envoy': 'service_started', 'auth-socket-init': 'service_completed_successfully'})
     if getattr(fixture, 'paper_p8_e1', False):
@@ -1587,11 +1587,9 @@ def validate_effective_model(fixture, model):
     if any(services[name].get("command") != command for name, command in commands.items()):
         raise ValueError("effective_migrations_rejected")
     volumes = model.get("volumes", {})
-    expected_volumes = {'postgres_data', 'mosquitto_data', 'mosquitto_dynsec'}
+    expected_volumes = {'postgres_data', 'mosquitto_data', 'mosquitto_dynsec', 'auth_socket'}
     if fixture.paper_p0 or fixture.paper_p1 or fixture.paper_p2_spike or fixture.paper_p2:
         expected_volumes.add('storage_data')
-    if fixture.paper_p2:
-        expected_volumes.add('auth_socket')
     if set(volumes) != expected_volumes or set(model.get("networks", {})) != {"iot_net"}:
         raise ValueError("effective_resources_rejected")
     for name in sorted(expected_volumes):
@@ -2859,7 +2857,7 @@ def startup_only(fixture, registry=None, positive_http=False, role_http=False, f
                       'native_executed': True, 'full_p2_accepted': False,
                       'exact_cleanup_verified': cleanup_verified, 'cleanup_counts': cleanup_counts}
         elif fixture.paper_p1:
-            if cleanup_counts != {'container': 15, 'network': 1, 'volume': 6}:
+            if cleanup_counts != {'container': 15, 'network': 1, 'volume': 7}:
                 raise ValueError('cleanup_acceptance_incomplete')
             report = {'schema_version': 1, 'status': 'PAPER_P1_ACCEPTED', 'project': fixture.project,
                       'native_executed': True, 'exact_cleanup_verified': True, 'cleanup_counts': cleanup_counts}
@@ -2868,7 +2866,7 @@ def startup_only(fixture, registry=None, positive_http=False, role_http=False, f
                       'project': fixture.project, 'services': list(fixture_services(fixture)),
                       'native_executed': True, 'exact_cleanup_verified': True,
                       'cleanup_counts': cleanup_counts, 'evidence': evidence}
-            if cleanup_counts != {'container': 15, 'network': 1, 'volume': 6}:
+            if cleanup_counts != {'container': 15, 'network': 1, 'volume': 7}:
                 raise ValueError('cleanup_acceptance_incomplete')
             validate_paper_p0_evidence(evidence['paper_p0'])
         elif full_http:
@@ -3033,7 +3031,7 @@ def cleanup_commands(receipts, inspect, veto=False):
         if (r.kind not in {"container", "network", "volume"}
                 or not re.fullmatch(r"ncs_[a-f0-9]{12}", r.project)
                 or not re.fullmatch(r"\d{4}-\d\d-\d\dT[0-9:.]+Z", r.created_at)
-                or r.role not in {*SERVICES, "store", "postgres_data", "mosquitto_data", "iot_net"}):
+                or r.role not in {*SERVICES, "store", "postgres_data", "mosquitto_data", "auth_socket", "iot_net"}):
             raise ValueError("invalid_receipt")
         expected_name = r.project + "_" + r.role
         if (r.kind == "volume" and r.identity != expected_name
@@ -3544,7 +3542,7 @@ def validate_summary(report):
                 or report.get("jwt_cases") != {c["label"]: c["status"] for c in jwt_http_cases()}
                 or report.get("role_snapshot_comparisons") != 10
                 or report.get("jwt_snapshot_comparisons") != 6
-                or report.get("cleanup_counts") != {"container": 10, "network": 1, "volume": 3}):
+                 or report.get("cleanup_counts") != {"container": 10, "network": 1, "volume": 4}):
             raise ValueError("unsafe_summary")
         assert_safe_data(report.get("evidence", {}))
 
@@ -3921,7 +3919,7 @@ def full_http_summary(fixture, evidence, cleanup_counts):
     if (positive.get("admin_inventory_status") != 200 or positive.get("owner_sensor_create_status") != 201
             or positive.get("owner_sensor_retry_status") != 200 or positive.get("db_guarantees_verified") is not True):
         raise ValueError("positive_acceptance_incomplete")
-    if cleanup_counts != {"container": 10, "network": 1, "volume": 3}:
+    if cleanup_counts != {"container": 10, "network": 1, "volume": 4}:
         raise ValueError("cleanup_acceptance_incomplete")
     return {"schema_version": 1, "status": "RBAC_JWT_HTTP_ACCEPTED", "project": fixture.project,
             "services": list(SERVICES), "pending_assertions": list(PENDING), "native_executed": True, "http_accepted": True,

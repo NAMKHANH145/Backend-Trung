@@ -854,7 +854,7 @@ Nhằm đảm bảo sự nhất quán với toàn bộ tài liệu hệ thống 
 
 ### WebSocket telemetry Stage 7
 
-**Kết nối lần đầu.** `GET /v1/ws` là HTTP Upgrade tới `BACKEND_WS_URL`, ví dụ `wss://api.example.com/v1/ws`. Môi trường phải bật `WEBSOCKET_ENABLED=true`, có proxy opt-in chuyển tiếp Upgrade, và có origin của Flutter Web trong `CORS_ALLOWED_ORIGINS` (Go kiểm khi handshake). Qua Nginx mặc định `/v1/ws` bị chặn `404`. Chọn `wss://` nếu trang chạy HTTPS. Với `web_socket_channel`, tạo socket bằng JWT từ phiên Supabase hiện tại:
+**Kết nối lần đầu.** `GET /v1/ws` là HTTP Upgrade tới `BACKEND_WS_URL`, ví dụ `wss://api.example.com/v1/ws`. `WEBSOCKET_ENABLED=true` bật tuyến này ở cả Go và Nginx trong [Compose gốc](../../config/nginx/P7-WS-OPT-IN.md); khi tắt Nginx trả `404`. Thêm origin Flutter Web vào `CORS_ALLOWED_ORIGINS` (Go kiểm khi handshake). Với trang HTTPS, dùng `wss://` và edge có chuyển tiếp Upgrade. Với `web_socket_channel`, tạo socket bằng JWT từ phiên Supabase hiện tại:
 
 ```dart
 final channel = WebSocketChannel.connect(

@@ -321,7 +321,9 @@ location /storage/v1/ {
     ...
 }
 location = /v1/ws {
-    return 404; # Profile Nginx mặc định
+    if ($ws_enabled = 0) { return 404; }
+    auth_request /_p7_ws_auth;
+    # ... chuyển tiếp Upgrade tới Go khi WEBSOCKET_ENABLED=true
 }
 location /v1/ {
     proxy_pass http://backend_api; # backend:8080
@@ -356,7 +358,7 @@ Cần phân biệt rõ hai cấp độ kiểm tra sức khỏe hệ thống:
 Khi phát triển hoặc chạy ứng dụng trên Trình duyệt Web (Flutter Web) từ một Origin khác (ví dụ `http://localhost:3000`), trình duyệt sẽ thực hiện kiểm tra Preflight bằng HTTP method `OPTIONS` trước khi gửi các request thực tế có header đặc biệt (`Authorization`, `Idempotency-Key`, `Content-Type`).
 
 - Thêm origin chính xác của trang (scheme + host + port, ví dụ `http://localhost:3000`) vào `CORS_ALLOWED_ORIGINS` của Go. `OPTIONS` hợp lệ có `Origin` và `Access-Control-Request-Method` trả `204` trước JWT; origin/method/header không được phép trả `403`. Go cho phép `Authorization`, `Content-Type`, `Idempotency-Key`, `X-Request-ID` và expose `Link`, `Location`, `X-Request-ID`. CORS preflight không chứng minh route nghiệp vụ đã bật.
-- WebSocket kiểm `Origin` ở Go handler dùng cùng allowlist; nó không phải REST preflight. Cần proxy opt-in hỗ trợ Upgrade.
+- WebSocket kiểm `Origin` ở Go handler dùng cùng allowlist; nó không phải REST preflight. Bật `WEBSOCKET_ENABLED=true` trong Compose gốc để mở Upgrade; edge HTTPS (nếu có) cũng phải chuyển tiếp Upgrade.
 - Kiểm Origin/Header riêng với tuyến Auth qua Envoy. Với Stage 8, không dùng CORS của Go để suy ra CORS ở playback origin. Phát qua `<video>` thông thường khác với dùng `fetch` để đọc byte/header; kiểm CORS riêng ở playback edge nếu ứng dụng cần chế độ này.
 - Có thể dùng proxy dev cùng origin. Không dùng cờ hoặc extension vô hiệu hóa bảo mật trình duyệt.
 

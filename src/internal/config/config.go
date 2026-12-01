@@ -125,8 +125,11 @@ func Load(lookup LookupFunc) (Config, error) {
 		return Config{}, err
 	}
 	cfg.AuthUnixSocketPath, _ = nonEmpty(lookup, "AUTH_UNIX_SOCKET_PATH")
+	if cfg.AuthUnixSocketPath == "" && cfg.WebSocketEnabled {
+		cfg.AuthUnixSocketPath, _ = nonEmpty(lookup, "WS_AUTH_UNIX_SOCKET_PATH")
+	}
 	if cfg.AuthUnixSocketPath != "" && (!strings.HasPrefix(cfg.AuthUnixSocketPath, "/") || len(cfg.AuthUnixSocketPath) > 100 || strings.ContainsAny(cfg.AuthUnixSocketPath, "\x00\r\n")) {
-		return Config{}, fmt.Errorf("AUTH_UNIX_SOCKET_PATH must be an absolute short path")
+		return Config{}, fmt.Errorf("AUTH_UNIX_SOCKET_PATH or WS_AUTH_UNIX_SOCKET_PATH must be an absolute short path")
 	}
 
 	jwtIssuer, ok := nonEmpty(lookup, "SUPABASE_JWT_ISSUER")
