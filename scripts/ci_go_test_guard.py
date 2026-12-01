@@ -18,6 +18,7 @@ Requirements & Rules:
 - Diagnostics do not print raw Output or unvalidated file paths/specs that may leak secrets or control chars.
 - Validates identifiers without arbitrary control characters; supports Unicode subtest identifiers.
 - Failed gatewaysim tests are named even when they are not mandatory targets.
+- Failed mqttcontrol tests report the top-level Go test name without raw output.
 - Gatewaysim failure context contains only source locations and allowlisted
   reason labels; dynamic values and unknown messages are withheld, not regex-masked.
 - Exits 0 on success, non-zero on failure.
@@ -47,6 +48,7 @@ VALID_GO_TEST_ACTIONS = {
 DISALLOWED_PKG_NAME_CHARS = set("*?[]()^$+{}\\|~`!@#%&=:;'\",<> ")
 
 GATEWAYSIM_PACKAGE = 'iot-platform/internal/gatewaysim'
+MQTTCONTROL_PACKAGE = 'iot-platform/internal/mqttcontrol'
 MAX_FAILURE_TESTS = 20
 MAX_CONTEXT_LINES = 6
 _TEST_LOCATION = re.compile(
@@ -272,9 +274,13 @@ def verify_test_log(
     if invalid_event_count > 0:
         diagnostics.append(f"Found {invalid_event_count} invalid event records (type error or unknown action)")
 
-    # Include non-required gatewaysim failures without widening raw log exposure.
-    failed_tests = sorted(key for key, actions in test_actions.items()
-                          if key[0] == GATEWAYSIM_PACKAGE and 'fail' in actions)
+    # MQTT control diagnostics exclude dynamic subtest suffixes and raw output.
+    failed_tests = sorted({
+        (pkg, test if pkg == GATEWAYSIM_PACKAGE else test.partition('/')[0])
+        for (pkg, test), actions in test_actions.items()
+        if 'fail' in actions and (pkg == GATEWAYSIM_PACKAGE or
+                                 pkg == MQTTCONTROL_PACKAGE and re.fullmatch(r'Test\w{1,200}', test.partition('/')[0]))
+    })
     for pkg, test in failed_tests[:MAX_FAILURE_TESTS]:
         diagnostics.append(f'Failed test: {pkg}:{test[:512]}')
         if pkg == GATEWAYSIM_PACKAGE:

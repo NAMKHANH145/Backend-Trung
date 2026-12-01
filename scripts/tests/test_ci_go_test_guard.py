@@ -69,6 +69,23 @@ class TestCiGoTestGuard(unittest.TestCase):
         self.assertIn('condition wait timed out', text)
         self.assertNotIn('private-sentinel', text)
 
+    def test_mqttcontrol_names_failed_test_without_raw_output_or_subtest_name(self):
+        pkg = 'iot-platform/internal/mqttcontrol'
+        name = 'TestRuntimeNotifyIsBoundedAndLifecycleSafe'
+        events = [
+            {'Action': 'run', 'Package': pkg, 'Test': 'TestRequired'},
+            {'Action': 'pass', 'Package': pkg, 'Test': 'TestRequired'},
+            {'Action': 'run', 'Package': pkg, 'Test': name + '/private-sentinel'},
+            {'Action': 'output', 'Package': pkg, 'Test': name + '/private-sentinel',
+             'Output': 'runtime_test.go:240: token=private-sentinel'},
+            {'Action': 'fail', 'Package': pkg, 'Test': name + '/private-sentinel'},
+            {'Action': 'fail', 'Package': pkg},
+        ]
+        ok, diagnostics = ci_go_test_guard.verify_test_log(self._write_jsonl(events), [pkg + ':TestRequired'])
+        self.assertFalse(ok)
+        self.assertIn(f'Failed test: {pkg}:{name}', diagnostics)
+        self.assertNotIn('private-sentinel', '\n'.join(diagnostics))
+
     def test_gatewaysim_raw_secrets_and_controls_are_not_printed(self):
         pkg = 'iot-platform/internal/gatewaysim'
         outputs = [

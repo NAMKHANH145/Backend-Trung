@@ -222,21 +222,15 @@ def prepare_perimeter(smoke, fixture):
       io.iot.native-smoke.role: auth-socket-init
       test.task: native-compose-startup
       test.run: {fixture.project}
-volumes:
-  auth_socket:
-    labels:
-      io.iot.native-smoke.run: {fixture.project}
-      io.iot.native-smoke.role: auth_socket
 '''
     if remote_profile:
-        mosquitto_ports = f'''  mosquitto:
+        text += f'''  mosquitto:
     ports: !override
       - target: 8883
         published: "{remote_profile['mqtt_tls_port']}"
         host_ip: "{remote_profile['bind_ip']}"
         protocol: tcp
 '''
-        text = text.replace('volumes:\n  auth_socket:', mosquitto_ports + 'volumes:\n  auth_socket:', 1)
     # This is an existing protected, fixture-owned input, not a source template.
     smoke.durable_json(fixture.private / 'p2-profile.json', {'https': True, 'socket_gid': 101,
         'remote_network': bool(remote_profile), 'remote_endpoints': ({

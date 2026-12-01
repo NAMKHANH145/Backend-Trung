@@ -750,10 +750,39 @@ jobs:
           print("P3 safe summary staged for checkout " + checkout_sha)
           PY
       - name: Run opt-in Stage 6 integrated P3 require-run
+        id: stage6
         run: |
           # Sequentially reuse the exact owned P3 testbed; keep raw logs private.
           timeout --signal=TERM --kill-after=180s 2100s sh scripts/test-paper-p3.sh --stage6 "$STAGE6_CONTROL_RUN_DIR" \
             > "$STAGE5_CONTROL_PRIVATE_DIR/stage6-runner.log" 2>&1
+      - name: Report safe control fixture failure
+        if: ${{ failure() && (steps.p3.outcome == 'failure' || steps.stage6.outcome == 'failure') }}
+        run: |
+          python3 - "$STAGE5_CONTROL_RUN_DIR" "$STAGE6_CONTROL_RUN_DIR" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          sys.path.insert(0, str(Path.cwd() / "scripts" / "tests"))
+          from native_compose_smoke import validate_failure_report
+
+          for profile, run in zip(("P3", "Stage 6"), sys.argv[1:]):
+              source = Path(run) / "artifacts" / "smoke-failure.json"
+              if not source.is_file() or source.is_symlink() or source.stat().st_size > 4096:
+                  continue
+              try:
+                  report = json.loads(source.read_text(encoding="utf-8"))
+                  validate_failure_report(report)
+              except (OSError, ValueError):
+                  continue
+              phase = report["primary_phase"] or report["phase"]
+              code = report["primary_error_code"] or report["error_code"]
+              print(f"{profile} require-run failed: phase={phase} code={code} "
+                    f"cleanup_verified={report['cleanup_verified']}")
+              break
+          else:
+              print("Control require-run failed: no validated fixture diagnostic available")
+          PY
       - name: Stage safe Stage 6 summary
         run: |
           python3 - "$STAGE6_CONTROL_RUN_DIR/artifacts/startup-summary.json" "$STAGE6_CONTROL_SAFE_REPORT" "$GITHUB_SHA" <<'PY'

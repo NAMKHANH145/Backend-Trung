@@ -1299,12 +1299,37 @@ def require_stage8_playback_run(report, runner_exit_code=0):
     return True
 
 
+def playback_failure_diagnostic(source):
+    """Return only fixed categories from a failed run, never its raw details."""
+    if source.is_symlink() or not source.is_file():
+        return ""
+    try:
+        with source.open(encoding="utf-8") as stream:
+            text = stream.read(256 * 1024 + 1)
+        report = json.loads(text) if len(text) <= 256 * 1024 else None
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(report, dict) or report.get("status") != "FAIL":
+        return ""
+    phase = report.get("phase")
+    code = report.get("failure_code")
+    phases = ("compose_config", "bootstrap", "backend_build", "compose_startup",
+              "backend_media_readiness_precondition", "gateway_api_provisioning",
+              "gateway_media_upload", "playback")
+    codes = ("compose_config_rejected", "fixture_command_failed",
+             "isolated_backend_build_failed", "owned_cleanup_failed")
+    safe_phase = phase if phase in phases else "unknown"
+    safe_code = code if code in codes else "details_withheld"
+    return f" phase={safe_phase} code={safe_code}"
+
+
 def validate_and_stage_playback_summary(source_path, destination_path, checkout_sha, runner_exit_code=0):
     """Validate Stage 8 playback report using require-run and stage a safe summary."""
     if runner_exit_code == 77:
         raise SystemExit("Stage 8 playback rely-on-run rejected: SKIP:runner_exit_skipped")
     if runner_exit_code != 0:
-        raise SystemExit("Stage 8 playback rely-on-run rejected: FAIL:runner_exit_nonzero")
+        detail = playback_failure_diagnostic(Path(source_path))
+        raise SystemExit(f"Stage 8 playback rely-on-run rejected: FAIL:runner_exit_nonzero{detail}")
 
     source = Path(source_path)
     if source.is_symlink():

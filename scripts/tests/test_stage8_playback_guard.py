@@ -410,6 +410,24 @@ class TestValidateAndStagePlaybackSummary(unittest.TestCase):
                 validate_and_stage_playback_summary(empty_file, dest, "a" * 40, runner_exit_code=0)
             self.assertIn("NOT_RUN:report_missing", str(ctx.exception))
 
+    def test_nonzero_exit_exposes_only_allowlisted_failure_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            source = Path(tmp_dir) / "raw.json"
+            dest = Path(tmp_dir) / "summary.json"
+            report = {"status": "FAIL", "phase": "compose_config",
+                      "failure_code": "compose_config_rejected", "checks": {"raw": "private-sentinel"}}
+            source.write_text(json.dumps(report))
+            with self.assertRaisesRegex(SystemExit, r"phase=compose_config code=compose_config_rejected$"):
+                validate_and_stage_playback_summary(source, dest, "a" * 40, runner_exit_code=1)
+            for field in ("phase", "failure_code"):
+                report[field] = "private-sentinel"
+            source.write_text(json.dumps(report))
+            with self.assertRaises(SystemExit) as ctx:
+                validate_and_stage_playback_summary(source, dest, "a" * 40, runner_exit_code=1)
+            self.assertNotIn("private-sentinel", str(ctx.exception))
+            self.assertIn("FAIL:runner_exit_nonzero", str(ctx.exception))
+            self.assertFalse(dest.exists())
+
     def test_stages_valid_summary_with_safe_structure_and_permissions(self):
         valid_report = _make_valid_report()
         checkout_sha = "0123456789abcdef0123456789abcdef01234567"

@@ -2231,7 +2231,9 @@ class PaperP1Tests(unittest.TestCase):
                 self.assertEqual(fixture.values['MQTT_MICROBATCH_ENABLED'], 'false')
                 for key, value in expected.items():
                     self.assertEqual(fixture.values[key], value, key)
-                self.assertIn('auth_socket:', (fixture.private / 'compose.p2.yml').read_text())
+                self.assertIn('auth_socket:', fixture.override.read_text())
+                self.assertFalse('\nvolumes:' in (fixture.private / 'compose.p2.yml').read_text(),
+                                 'P2 must reuse the auth_socket definition from the common fixture')
                 self.assertIn(str(smoke.PAPER_P0_TEMPLATE), smoke.compose_command(fixture, 'config'))
                 self.assertIn(str(fixture.private / 'compose.p2.yml'), smoke.compose_command(fixture, 'config'))
                 effective = {'services': {'backend': {'environment': dict(fixture.values)}}}
