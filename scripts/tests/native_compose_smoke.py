@@ -1424,6 +1424,7 @@ def validate_effective_model(fixture, model):
             str(ROOT / "config/nginx/stage8-media-playback.conf.template"): "/etc/nginx/templates/stage8-media-playback.conf.template",
             str(ROOT / "config/nginx/17-configure-websocket.sh"): "/docker-entrypoint.d/17-configure-websocket.sh",
             str(ROOT / "config/nginx/18-validate-playback-key.envsh"): "/docker-entrypoint.d/18-validate-playback-key.envsh",
+            str(ROOT / "config/nginx/19-configure-playback-cors.sh"): "/docker-entrypoint.d/19-configure-playback-cors.sh",
         },
         "postgres": {str(ROOT / "migrations"): "/docker-entrypoint-initdb.d"},
         "application-migrations": {str(ROOT / "migrations"): "/migrations", str(ROOT / "scripts/run-migrations.sh"): "/run-migrations.sh"},
@@ -1470,6 +1471,7 @@ def validate_effective_model(fixture, model):
             str(ROOT / 'config/nginx/paper-p2.conf.template'): '/etc/nginx/templates/default.conf.template',
             str(ROOT / 'config/nginx/stage8-media-playback.conf.template'): '/etc/nginx/templates/stage8-media-playback.conf.template',
             str(ROOT / 'config/nginx/18-validate-playback-key.envsh'): '/docker-entrypoint.d/18-validate-playback-key.envsh',
+            str(ROOT / 'config/nginx/19-configure-playback-cors.sh'): '/docker-entrypoint.d/19-configure-playback-cors.sh',
             str(fixture.private / 'p2-tls'): '/etc/nginx/p2-tls',
         }
         volume_mounts['auth-socket-init'] = {('auth_socket', '/run/iot-auth', False)}

@@ -22,6 +22,7 @@ services:
       - ./config/nginx/stage8-media-playback.conf.template:/etc/nginx/templates/stage8-media-playback.conf.template:ro
       - ./config/nginx/17-configure-websocket.sh:/docker-entrypoint.d/17-configure-websocket.sh:ro
       - ./config/nginx/18-validate-playback-key.envsh:/docker-entrypoint.d/18-validate-playback-key.envsh:ro
+      - ./config/nginx/19-configure-playback-cors.sh:/docker-entrypoint.d/19-configure-playback-cors.sh:ro
       - type: volume
         source: auth_socket
         target: /run/iot-auth
