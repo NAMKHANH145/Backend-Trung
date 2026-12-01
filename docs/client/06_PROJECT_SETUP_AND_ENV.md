@@ -359,7 +359,7 @@ Khi phát triển hoặc chạy ứng dụng trên Trình duyệt Web (Flutter W
 
 - Thêm origin chính xác của trang (scheme + host + port, ví dụ `http://localhost:3000`) vào `CORS_ALLOWED_ORIGINS` của Go. `OPTIONS` hợp lệ có `Origin` và `Access-Control-Request-Method` trả `204` trước JWT; origin/method/header không được phép trả `403`. Go cho phép `Authorization`, `Content-Type`, `Idempotency-Key`, `X-Request-ID` và expose `Link`, `Location`, `X-Request-ID`. CORS preflight không chứng minh route nghiệp vụ đã bật.
 - WebSocket kiểm `Origin` ở Go handler dùng cùng allowlist; nó không phải REST preflight. Bật `WEBSOCKET_ENABLED=true` trong Compose gốc để mở Upgrade; edge HTTPS (nếu có) cũng phải chuyển tiếp Upgrade.
-- Kiểm Origin/Header riêng với tuyến Auth qua Envoy. Với Stage 8, Nginx playback đọc cùng danh sách `CORS_ALLOWED_ORIGINS` từ Compose và xử lý CORS riêng với Go; thay đổi `.env` cần recreate Nginx. Playback edge/NPM không được thêm header CORS trùng và cần chuyển tiếp `OPTIONS`, `Origin`, `Range` và `If-Range`. Kiểm tra lại `200`/`206` và preflight qua toàn tuyến sau triển khai.
+- Kiểm Origin/Header riêng với tuyến Auth qua Envoy. Với Stage 8, Nginx playback đọc cùng danh sách `CORS_ALLOWED_ORIGINS` từ Compose và xử lý CORS riêng với Go; thay đổi `.env` cần recreate Nginx. Tuyến signed playback cũng trả `Cross-Origin-Resource-Policy: cross-origin` để hỗ trợ trang bật COEP; token vẫn bắt buộc. Playback edge/NPM không được thêm header CORS/CORP trùng và cần chuyển tiếp `OPTIONS`, `Origin`, `Range` và `If-Range`. Kiểm tra lại `200`/`206` và preflight qua toàn tuyến sau triển khai.
 - Có thể dùng proxy dev cùng origin. Không dùng cờ hoặc extension vô hiệu hóa bảo mật trình duyệt.
 
 ### 6.4. Hợp đồng Header `Idempotency-Key` trên Admin API

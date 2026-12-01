@@ -33,7 +33,7 @@ class PlaybackCORS(unittest.TestCase):
         )
         upstream = Path(tmp.name) / "stub.conf"
         upstream.write_text(
-            'server { listen 8000; location / { '
+            'server { listen 8000; location / { add_header Cross-Origin-Resource-Policy same-origin always; '
             'if ($http_range != "") { return 206 "part"; } '
             'return 200 "video"; } }\n'
         )
@@ -101,6 +101,7 @@ class PlaybackCORS(unittest.TestCase):
             response.read()
             self.assertEqual(response.status, 400)  # Missing token remains forbidden.
             self.assertEqual(response.getheader("Access-Control-Allow-Origin"), "http://localhost:3000")
+            self.assertEqual(response.getheader("Cross-Origin-Resource-Policy"), "cross-origin")
             self.assertIn("Content-Range", response.getheader("Access-Control-Expose-Headers"))
             conn.close()
             for range_header, status in ((None, 200), ("bytes=0-3", 206)):
@@ -113,6 +114,22 @@ class PlaybackCORS(unittest.TestCase):
                 response.read()
                 self.assertEqual(response.status, status)
                 self.assertEqual(response.getheader("Access-Control-Allow-Origin"), "https://app.example")
+                self.assertEqual(response.headers.get_all("Cross-Origin-Resource-Policy"), ["cross-origin"])
                 conn.close()
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+            conn.request("GET", PATH + "?token=aaa.bbb.ccc", headers={"Range": "bytes=0-3"})
+            response = conn.getresponse()
+            response.read()
+            self.assertEqual(response.status, 206)
+            self.assertEqual(response.getheader("Cross-Origin-Resource-Policy"), "cross-origin")
+            self.assertIsNone(response.getheader("Access-Control-Allow-Origin"))
+            conn.close()
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+            conn.request("GET", "/unrelated")
+            response = conn.getresponse()
+            response.read()
+            self.assertEqual(response.status, 404)
+            self.assertIsNone(response.getheader("Cross-Origin-Resource-Policy"))
+            conn.close()
         finally:
             subprocess.run(["docker", "rm", "-f", cid], stdout=subprocess.DEVNULL, check=False)
