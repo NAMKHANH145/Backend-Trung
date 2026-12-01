@@ -443,6 +443,7 @@ class Stage8PlaybackDataPlaneContractTests(unittest.TestCase):
         # Volume mount for shared playback config template and entrypoint validation hook
         self.assertIn("stage8-media-playback.conf.template", nginx_service)
         self.assertIn("18-validate-playback-key.envsh", nginx_service)
+        self.assertIn("19-configure-playback-cors.sh", nginx_service)
 
     def test_nginx_entrypoint_envsh_hook(self):
         hook_path = ROOT / "config" / "nginx" / "18-validate-playback-key.envsh"

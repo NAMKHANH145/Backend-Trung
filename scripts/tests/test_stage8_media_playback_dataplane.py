@@ -32,8 +32,9 @@ class TestStage8PlaybackDataPlaneSyntax(unittest.TestCase):
             "-v", f"{ROOT}/config/nginx/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro",
             "-v", f"{ROOT}/config/nginx/stage8-media-playback.conf.template:/etc/nginx/templates/stage8-media-playback.conf.template:ro",
             "-v", f"{ROOT}/config/nginx/18-validate-playback-key.envsh:/docker-entrypoint.d/18-validate-playback-key.envsh:ro",
+            "-v", f"{ROOT}/config/nginx/19-configure-playback-cors.sh:/docker-entrypoint.d/19-configure-playback-cors.sh:ro",
             "nginx:1.25-alpine",
-            "/bin/sh", "-ec", "/docker-entrypoint.d/20-envsubst-on-templates.sh && nginx -t"
+            "/bin/sh", "-ec", "/docker-entrypoint.d/19-configure-playback-cors.sh && /docker-entrypoint.d/20-envsubst-on-templates.sh && nginx -t"
         ]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
         self.assertEqual(proc.returncode, 0, f"Nginx base syntax check failed: {proc.stderr.strip()}")
@@ -62,9 +63,10 @@ class TestStage8PlaybackDataPlaneSyntax(unittest.TestCase):
             "-v", f"{ROOT}/config/nginx/paper-p2.conf.template:/etc/nginx/templates/default.conf.template:ro",
             "-v", f"{ROOT}/config/nginx/stage8-media-playback.conf.template:/etc/nginx/templates/stage8-media-playback.conf.template:ro",
             "-v", f"{ROOT}/config/nginx/18-validate-playback-key.envsh:/docker-entrypoint.d/18-validate-playback-key.envsh:ro",
+            "-v", f"{ROOT}/config/nginx/19-configure-playback-cors.sh:/docker-entrypoint.d/19-configure-playback-cors.sh:ro",
             "-v", f"{tls_dir}:/etc/nginx/p2-tls:ro",
             "nginx:1.25-alpine",
-            "/bin/sh", "-ec", "/docker-entrypoint.d/20-envsubst-on-templates.sh && nginx -t"
+            "/bin/sh", "-ec", "/docker-entrypoint.d/19-configure-playback-cors.sh && /docker-entrypoint.d/20-envsubst-on-templates.sh && nginx -t"
         ]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
         self.assertEqual(proc.returncode, 0, f"Nginx P2 syntax check failed: {proc.stderr.strip()}")
