@@ -10,6 +10,12 @@ import (
 	"github.com/jackc/puddle/v2"
 )
 
+// ErrInventoryUnavailable marks transport or server availability failure during inventory reads.
+// (Moved here from admin_inventory.go in the paper fork trim; the inventory
+// read paths that used it were removed, the sentinel stays for callers of
+// ClassifyPostgresAvailabilityError.)
+var ErrInventoryUnavailable = errors.New("inventory unavailable")
+
 // classifyInventoryReadError is only used at Query/rows.Err boundaries, not Scan:
 // malformed stored values and programming errors must remain unexpected failures.
 // Preserve the original cause for errors.Is/As; HTTP and audit expose only safe codes.

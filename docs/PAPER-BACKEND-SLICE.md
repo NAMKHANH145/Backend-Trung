@@ -1,66 +1,81 @@
-# Paper backend slice — what the new backend is, and what the paper runs
+# Paper backend — trimmed fork: only the data path remains
 
-The backend submodule is the full IoT platform server (~55k LOC non-test Go
-in 23 `internal/` packages, plus the Supabase/proxy/media deployment). The
-CLOUD-3 paper studies one gateway CPU scheduler; its evidence path needs
-exactly one backend function: **MQTT telemetry ingress → durable Postgres
-commit → application-level commit ACK back to the gateway**
-(`gateways/<gw>/acks/<message_id>`, five-field `CommitACK` DTO).
+This submodule is now a **paper-only fork** of the upstream IoT platform
+backend. The upstream monolith (~55k LOC non-test Go in 23 `internal/`
+packages plus test code, Supabase, media and admin stacks) was cut down to
+the one flow the CLOUD-3 paper measures:
 
-## Binaries in `src/cmd/`
+**MQTT telemetry ingress → durable Postgres commit → commit ACK**
+(`gateways/<gw>/acks/<message_id>`, five-field `CommitACK`).
 
-| Binary | Role | Paper? |
-|---|---|---|
-| `cmd/cloud3` | Data-path only: ingress + Postgres commit + post-commit ACK + `/healthz`/`/readyz` | **Yes — this is the paper backend** |
-| `cmd/server` | Full monolith: HTTP API, auth, digital twin, media, websockets, credentials | No (upstream platform) |
-| `cmd/gateway` | Synthetic telemetry producer with SQLite outbox (simulator) | No (test harness on gateway side) |
-| `cmd/mosquitto-auth-init`, `cmd/mosquitto-reloader`, `cmd/mosquitto-credential-controller` | Broker DynSec provisioning | No (full-stack broker management) |
-| `cmd/paperload` | Paper-era load tooling | Legacy notebooks only |
+The ACK is **not** optional: it is the paper's "acknowledgement in the
+loop" condition. The gateway counts earned utility only from ACKs, and the
+blind B6 test's ACK cells are measured through this path. Removing it
+would invalidate the envelope claim, so it stays by design.
 
-`cmd/cloud3` (260 lines) imports only `config`, `database`, `mqttingress`,
-`telemetry` directly. Note the monolithic `internal/config` package still
-imports the other subsystems, so the slim binary's transitive closure is
-15 internal packages; a true code-level trim would require splitting
-`config` upstream and is intentionally not done here.
+## What remains
 
-## Cut list (deployment-level, this slice)
+| Piece | Contents |
+|---|---|
+| `cmd/cloud3` | The only binary: ingress transport, Postgres repository, ACK publisher, `/healthz` + `/readyz` |
+| `internal/config` | Trimmed loader: database pool, server port, shutdown, MQTT ingress block only |
+| `internal/database` | pgx pool opener |
+| `internal/mqttingress` | Transport (Paho), queue/shaper, dedup, microbatching, ACK publish after commit |
+| `internal/telemetry` | Batch decode/validate, Postgres repositories, commit-ACK DTO. Twin entity IDs (`urn:ngsi-ld:...`) are inlined string joins — the twin *tables* are still part of the DB schema the ingress validates against |
+| `internal/gateway` | Identifier validation + Postgres availability classifier only (provisioning/admin/inventory removed) |
+| `internal/metrics` | Histogram/counter types used by ingress/telemetry |
 
-`docker-compose.paper.yml` runs only:
+Transitive closure of `cmd/cloud3` is exactly these 6 packages.
+`go.mod` shrank from 59 to 20 lines after `go mod tidy`.
 
-- `postgres` (TimescaleDB image, fresh volume, `./migrations` as initdb),
-- `mosquitto` (single TLS listener 8883, password file, **no DynSec**),
-- `backend-paper` (Dockerfile target `paper` → `cmd/cloud3`).
+## What was removed
 
-Cut from the paper deployment (still in the repo for the platform team):
-nginx, frpc, Supabase (auth/envoy/storage/role-provisioner/compat),
-stage8 media upload/playback, cloudflared, the full `cmd/server` backend
-service, mosquitto credential-controller/reloader/auth-init services.
+- Binaries: `cmd/server` (full monolith), `cmd/gateway` (simulator),
+  `cmd/mosquitto-*` (DynSec provisioning), `cmd/paperload`.
+- Packages: `auth`, `digitaltwin` (+mapper, IDs inlined), `httpapi`,
+  `httpserver`, `media`, `mediaworker`, `mediaprotocol`, `mediastorage`,
+  `mqttcontrol`, `mqttcredential`, `mqttmedia`, `telemetryws`,
+  `paperload`, `gatewaysim`, `mosquittoreload`, `usermanagement`.
+- Deployment: Supabase (auth/envoy/storage/roles), nginx, frpc,
+  cloudflared, stage8 media services, DynSec broker setup. The remaining
+  `docker-compose.yml` is the paper stack only (Postgres + one Mosquitto
+  with password file + `backend-paper`); `Dockerfile` builds only
+  `cmd/cloud3` (target `paper`, also the default/last stage).
+- Scripts: upstream feature test suites (`test-stage*`, `test-task*`,
+  `test-paper-*`, `paper_p8_*`), media/admin/bootstrap helpers, Envoy/nginx
+  and DynSec broker configs. Kept: `gen-certs.sh`, `run-migrations.sh`,
+  `backup-db.sh`, `scripts/sql/` (migration preflight/rollback).
 
-Not cut: any Go source. Deleting packages (`media*`, `digitaltwin`,
-`httpserver`, `usermanagement`, …) would break `cmd/server` and diverge
-from upstream; the paper slice is achieved by *running* `cmd/cloud3` only.
+## What deliberately remains
+
+- `migrations/`: applied wholesale by Postgres initdb on a fresh volume
+  (including platform tables the Go code no longer touches). Trimming SQL
+  by hand risks migration ordering/foreign keys; harmless extra tables
+  are accepted for the paper fork.
+- `docs/`: upstream documentation, kept as reference; not built or run.
+- Twin tables in the schema: ingress resource-graph checks still read
+  `twin_entities/twin_states/twin_relationships`.
 
 ## Run it
 
 ```bash
-cp .env.paper.example .env.paper   # set POSTGRES_PASSWORD
-# TLS certs for config/mosquitto/certs (ca.crt, server.crt, server.key):
-#   scripts/gen-certs.sh   (operator tool; see its header warnings)
-docker compose -f docker-compose.paper.yml --env-file .env.paper up -d --build
-curl http://127.0.0.1:18080/healthz   # backend-paper
-# gateway/loadgen connect to ssl://127.0.0.1:8883 with user gateway/gateway
+cp .env.example .env.paper   # set POSTGRES_PASSWORD
+# TLS certs in config/mosquitto/certs (ca.crt, server.crt, server.key):
+#   scripts/gen-certs.sh
+docker compose --env-file .env.paper up -d --build
+curl http://127.0.0.1:18080/healthz
+# gateway/loadgen: ssl://127.0.0.1:8883, user gateway/gateway
 # (config/passwd-paper; backend uses backend/paper-backend-pass)
-docker compose -f docker-compose.paper.yml --env-file .env.paper down -v
+docker compose --env-file .env.paper down -v
 ```
 
-## Limits that still bind the paper path
+## Limits that still bind
 
-- `TELEMETRY_MAX_SAMPLES_PER_MESSAGE` default is now 16384 in
-  `docker-compose.yml`; the paper compose sets it explicitly. The payload
-  cap `MQTT_MAX_PAYLOAD_BYTES` (262144 in the paper compose) binds before
-  the sample cap for large JSON batches.
-- Broker port 8883 collides with the full stack if both run on one host;
-  stop the full stack first or edit the published port.
-- Fresh-volume initdb applies `./migrations`; existing volumes need
-  `scripts/run-migrations.sh` (the full stack's `application-migrations`
-  service) — the paper compose intentionally has no upgrade path.
+- `TELEMETRY_MAX_SAMPLES_PER_MESSAGE` default 16384;
+  `MQTT_MAX_PAYLOAD_BYTES=262144` in the paper compose binds first for
+  large JSON batches.
+- Broker port 8883 collides with any other Mosquitto on the host.
+- Fresh-volume initdb applies all migrations; existing volumes need
+  `scripts/run-migrations.sh`.
+- This fork diverges from upstream `cloud3-develop`: pulling upstream
+  backend changes requires re-applying the trim, not a plain merge.

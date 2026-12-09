@@ -21,26 +21,13 @@ func ingressValues() map[string]string {
 }
 
 func TestIngressFlagIndependence(t *testing.T) {
-	t.Run("disabled by default independent of credential flags", func(t *testing.T) {
-		for _, credential := range []string{"", "false", "true"} {
-			values := validConfigValues()
-			if credential != "" {
-				if credential == "true" {
-					values = credentialValues()
-					// Credential config reads MQTT_BROKER_URL/MQTT_USERNAME/MQTT_PASSWORD.
-					values["MQTT_BROKER_URL"] = "ssl://mosquitto:8883"
-					values["MQTT_USERNAME"] = "backend_service"
-				} else {
-					values["MQTT_CREDENTIAL_API_ENABLED"] = credential
-				}
-			}
-			cfg, err := Load(mapLookup(values))
-			if err != nil {
-				t.Fatalf("credential=%q: %v", credential, err)
-			}
-			if cfg.Ingress.Enabled {
-				t.Fatalf("credential=%q: ingress must default to disabled", credential)
-			}
+	t.Run("disabled by default", func(t *testing.T) {
+		cfg, err := Load(mapLookup(validConfigValues()))
+		if err != nil {
+			t.Fatalf("Load() error = %v", err)
+		}
+		if cfg.Ingress.Enabled {
+			t.Fatal("ingress must default to disabled")
 		}
 	})
 
@@ -67,30 +54,13 @@ func TestIngressFlagIndependence(t *testing.T) {
 		}
 	})
 
-	t.Run("ingress does not require credential API", func(t *testing.T) {
+	t.Run("ingress enabled without any credential subsystem", func(t *testing.T) {
 		cfg, err := Load(mapLookup(ingressValues()))
 		if err != nil {
 			t.Fatalf("Load() error = %v", err)
 		}
-		if !cfg.Ingress.Enabled || cfg.Credential.Enabled {
-			t.Fatalf("ingress=%v credential=%v", cfg.Ingress.Enabled, cfg.Credential.Enabled)
-		}
-	})
-
-	t.Run("ingress and credential API enabled together", func(t *testing.T) {
-		values := credentialValues()
-		values["MQTT_INGRESS_ENABLED"] = "true"
-		values["MQTT_BROKER_URL"] = "ssl://mosquitto:8883"
-		values["MQTT_CLIENT_ID"] = "telemetry_ingress"
-		values["MQTT_USERNAME"] = "backend_service"
-		values["MQTT_PASSWORD"] = "test-only-backend-password"
-		values["MQTT_TLS_CA_FILE"] = "/mosquitto/config/certs/ca.crt"
-		cfg, err := Load(mapLookup(values))
-		if err != nil {
-			t.Fatalf("Load() error = %v", err)
-		}
-		if !cfg.Ingress.Enabled || !cfg.Credential.Enabled {
-			t.Fatal("expected both ingress and credential API enabled")
+		if !cfg.Ingress.Enabled {
+			t.Fatal("expected ingress enabled")
 		}
 	})
 }
@@ -298,45 +268,17 @@ func TestIngressQueueMemoryBound(t *testing.T) {
 func TestIngressPoolReservation(t *testing.T) {
 	t.Run("default leaves room", func(t *testing.T) {
 		if _, err := Load(mapLookup(ingressValues())); err != nil {
-			t.Fatalf("credential disabled: %v", err)
-		}
-		values := credentialValues()
-		values["MQTT_INGRESS_ENABLED"] = "true"
-		values["MQTT_BROKER_URL"] = "ssl://mosquitto:8883"
-		values["MQTT_CLIENT_ID"] = "telemetry_ingress"
-		values["MQTT_USERNAME"] = "backend_service"
-		values["MQTT_PASSWORD"] = "test-only-backend-password"
-		values["MQTT_TLS_CA_FILE"] = "/mosquitto/config/certs/ca.crt"
-		if _, err := Load(mapLookup(values)); err != nil {
-			t.Fatalf("credential enabled: %v", err)
+			t.Fatalf("Load() error = %v", err)
 		}
 	})
 
 	t.Run("workers may not consume reserved connections", func(t *testing.T) {
-		// DATABASE_MAX_CONNS=10, credential disabled -> 8 workers fit exactly.
+		// DATABASE_MAX_CONNS=10 (default), no credential owner in this fork
+		// -> 8 workers fit exactly, 9 do not.
 		values := ingressValues()
 		values["MQTT_WORKER_COUNT"] = "9"
 		if _, err := Load(mapLookup(values)); err == nil {
 			t.Fatal("accepted worker count exceeding reserved connections")
-		}
-	})
-
-	t.Run("credential owner reduces worker budget", func(t *testing.T) {
-		values := credentialValues()
-		values["MQTT_INGRESS_ENABLED"] = "true"
-		values["MQTT_BROKER_URL"] = "ssl://mosquitto:8883"
-		values["MQTT_CLIENT_ID"] = "telemetry_ingress"
-		values["MQTT_USERNAME"] = "backend_service"
-		values["MQTT_PASSWORD"] = "test-only-backend-password"
-		values["MQTT_TLS_CA_FILE"] = "/mosquitto/config/certs/ca.crt"
-		// 8 workers fit without the credential owner but not with it (7 available).
-		values["MQTT_WORKER_COUNT"] = "8"
-		if _, err := Load(mapLookup(values)); err == nil {
-			t.Fatal("accepted worker count ignoring the credential owner connection")
-		}
-		values["MQTT_WORKER_COUNT"] = "7"
-		if _, err := Load(mapLookup(values)); err != nil {
-			t.Fatalf("Load() error = %v", err)
 		}
 	})
 
@@ -463,8 +405,8 @@ func TestIngressRAMDedupConfiguration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.Ingress.RAMDedupEnabled || !cfg.Ingress.ShaperEnabled || !cfg.Ingress.MicrobatchEnabled || !cfg.MetricsEnabled {
-			t.Fatalf("RAM dedup must remain independent: cache=%v shaper=%v microbatch=%v metrics=%v", cfg.Ingress.RAMDedupEnabled, cfg.Ingress.ShaperEnabled, cfg.Ingress.MicrobatchEnabled, cfg.MetricsEnabled)
+		if cfg.Ingress.RAMDedupEnabled || !cfg.Ingress.ShaperEnabled || !cfg.Ingress.MicrobatchEnabled {
+			t.Fatalf("RAM dedup must remain independent: cache=%v shaper=%v microbatch=%v", cfg.Ingress.RAMDedupEnabled, cfg.Ingress.ShaperEnabled, cfg.Ingress.MicrobatchEnabled)
 		}
 	})
 	for _, tt := range []struct{ key, value string }{

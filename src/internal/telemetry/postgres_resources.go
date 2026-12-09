@@ -9,9 +9,18 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-
-	"iot-platform/internal/digitaltwin/mapper"
 )
+
+// NGSI-LD entity IDs are inlined here (formerly digitaltwin/mapper, removed
+// in the paper fork): the twin tables and their urn:ngsi-ld: ID scheme are
+// part of the database schema the ingress validates against.
+func twinGatewayID(gatewayID string) string {
+	return "urn:ngsi-ld:Gateway:" + gatewayID
+}
+
+func twinSensorID(gatewayID, sensorID string) string {
+	return "urn:ngsi-ld:Sensor:" + gatewayID + ":" + sensorID
+}
 
 // resolvedTelemetryResource is the provisioned Sensor graph that later
 // transaction steps may safely use. Unit is nullable because the schema allows
@@ -203,7 +212,7 @@ func verifyTelemetryGraph(ctx context.Context, tx pgx.Tx, gatewayID, sensorID st
 		AND gateway_entity.gateway_id = $3 AND gateway_state.entity_id IS NOT NULL
 		AND EXISTS (SELECT 1 FROM public.twin_relationships AS relationship
 			WHERE relationship.source_entity_id = gateway_entity.id AND relationship.target_entity_id = sensor_entity.id
-			AND relationship.relationship_type = 'hasSensor')`, mapper.GatewayEntityID(gatewayID), mapper.SensorEntityID(gatewayID, sensorID), gatewayID).
+			AND relationship.relationship_type = 'hasSensor')`, twinGatewayID(gatewayID), twinSensorID(gatewayID, sensorID), gatewayID).
 		Scan(&gatewayEntityID, &sensorEntityID, &sensorStatePresent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return resolvedTelemetryResource{}, &ReasonError{Code: ReasonResourceGraphIncomplete, Field: "twin_graph"}
@@ -219,7 +228,7 @@ func verifyTelemetryGraph(ctx context.Context, tx pgx.Tx, gatewayID, sensorID st
 
 func lockTelemetrySensorEntity(ctx context.Context, tx pgx.Tx, resource resolvedTelemetryResource) error {
 	var id uuid.UUID
-	err := tx.QueryRow(ctx, `SELECT id FROM public.twin_entities WHERE entity_id = $1 AND entity_type = 'Sensor' AND gateway_id = $2 FOR UPDATE`, mapper.SensorEntityID(resource.GatewayID, resource.SensorID), resource.GatewayID).Scan(&id)
+	err := tx.QueryRow(ctx, `SELECT id FROM public.twin_entities WHERE entity_id = $1 AND entity_type = 'Sensor' AND gateway_id = $2 FOR UPDATE`, twinSensorID(resource.GatewayID, resource.SensorID), resource.GatewayID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return &ReasonError{Code: ReasonResourceGraphIncomplete, Field: "twin_graph"}
 	}

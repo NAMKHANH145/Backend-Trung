@@ -9,8 +9,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-
-	"iot-platform/internal/digitaltwin/mapper"
 )
 
 type resourceLockTestTx struct {
@@ -119,7 +117,7 @@ func TestPrepareTelemetryResourcesLocksAllPhasesInStableOrder(t *testing.T) {
 	if got := []string{tx.args[2][0].(string) + ":" + tx.args[2][1].(string), tx.args[3][0].(string) + ":" + tx.args[3][1].(string), tx.args[4][0].(string) + ":" + tx.args[4][1].(string)}; strings.Join(got, ",") != "gw-a:sensor-a,gw-a:sensor-z,gw-b:sensor-z" {
 		t.Fatalf("sensor locks not sorted: %v", got)
 	}
-	entityIDs := []string{mapper.SensorEntityID("gw-a", "sensor-a"), mapper.SensorEntityID("gw-a", "sensor-z"), mapper.SensorEntityID("gw-b", "sensor-z")}
+	entityIDs := []string{twinSensorID("gw-a", "sensor-a"), twinSensorID("gw-a", "sensor-z"), twinSensorID("gw-b", "sensor-z")}
 	for _, phaseName := range []string{"entity", "state"} {
 		var got []string
 		for i, query := range tx.queries {
