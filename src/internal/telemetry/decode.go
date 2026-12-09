@@ -12,10 +12,20 @@ import (
 	"iot-platform/internal/gateway"
 )
 
+// batchFieldNames is the exact required field set: every name must appear
+// exactly once (enforced in decodeBatchObject).
 var batchFieldNames = map[string]struct{}{
 	"protocol_version": {}, "message_id": {}, "message_type": {}, "gateway_id": {},
 	"sensor_id": {}, "boot_id": {}, "first_sequence": {}, "sample_count": {},
 	"measured_at": {}, "sample_interval_us": {}, "samples": {},
+}
+
+// batchExtensionFieldNames are optional paper-fork extension fields emitted
+// by the ESP32 firmware (latest-stream declaration + persisted state
+// version). Accepted and ignored here; gateway coalescing consumes them
+// upstream of this backend. Unlike required fields they may be absent.
+var batchExtensionFieldNames = map[string]struct{}{
+	"stream_type": {}, "state_version": {}, "version": {},
 }
 
 // decodeBatch decodes one telemetry_batch JSON object and validates its fields
@@ -108,7 +118,9 @@ func decodeBatchObject(payload []byte) (map[string]json.RawMessage, error) {
 			return nil, io.ErrUnexpectedEOF
 		}
 		if _, known := batchFieldNames[name]; !known {
-			return nil, io.ErrUnexpectedEOF
+			if _, ext := batchExtensionFieldNames[name]; !ext {
+				return nil, io.ErrUnexpectedEOF
+			}
 		}
 		if _, duplicate := fields[name]; duplicate {
 			return nil, io.ErrUnexpectedEOF
@@ -122,8 +134,10 @@ func decodeBatchObject(payload []byte) (map[string]json.RawMessage, error) {
 	if _, err := decoder.Token(); err != nil {
 		return nil, err
 	}
-	if len(fields) != len(batchFieldNames) {
-		return nil, io.ErrUnexpectedEOF
+	for name := range batchFieldNames {
+		if _, present := fields[name]; !present {
+			return nil, io.ErrUnexpectedEOF
+		}
 	}
 	var extra json.RawMessage
 	if err := decoder.Decode(&extra); err != io.EOF {
