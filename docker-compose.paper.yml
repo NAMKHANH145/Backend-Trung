@@ -1,0 +1,86 @@
+# Paper data-path stack: Postgres + one Mosquitto + cmd/cloud3 only.
+# Standalone Compose project (own volumes/network); does not touch the full
+# platform stack in docker-compose.yml. See docs/PAPER-BACKEND-SLICE.md.
+# TLS certs must exist in ./config/mosquitto/certs (scripts/gen-certs.sh).
+name: cloud3-paper
+
+services:
+  postgres:
+    image: timescale/timescaledb@sha256:289d55704b1b3ee8263cd3805c6930f9cd54506835a8f19f9b85dad17d5c5a8a
+    restart: "no"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-iot_platform}
+    volumes:
+      - postgres_data_paper:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:15432:5432"
+    networks: [paper_net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-iot_platform}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  mosquitto:
+    image: eclipse-mosquitto@sha256:d12c8f80dfc65b768bb9acecc7ef182b976f71fb681640b66358e5e0cf94e9e9
+    user: "1883:1883"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    entrypoint: ["/usr/sbin/mosquitto"]
+    command: ["-c", "/mosquitto/config/mosquitto-paper.conf"]
+    restart: "no"
+    ports:
+      - "127.0.0.1:8883:8883"
+    volumes:
+      - ./config/mosquitto-paper.conf:/mosquitto/config/mosquitto-paper.conf:ro
+      - ./config/mosquitto/certs:/mosquitto/config/certs:ro
+      - ./config/passwd-paper:/mosquitto/config/passwd-paper:ro
+    networks: [paper_net]
+
+  backend-paper:
+    build:
+      context: ./src
+      dockerfile: Dockerfile
+      target: paper
+    restart: "no"
+    environment:
+      SERVER_PORT: "8080"
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-iot_platform}
+      DATABASE_MAX_CONNS: ${DATABASE_MAX_CONNS:-10}
+      DATABASE_MIN_CONNS: ${DATABASE_MIN_CONNS:-1}
+      DATABASE_CONNECT_TIMEOUT: ${DATABASE_CONNECT_TIMEOUT:-10s}
+      SHUTDOWN_TIMEOUT: ${SHUTDOWN_TIMEOUT:-55s}
+      MQTT_INGRESS_ENABLED: "true"
+      MQTT_BROKER_URL: ssl://mosquitto:8883
+      MQTT_CLIENT_ID: backend-paper
+      MQTT_USERNAME: backend
+      MQTT_PASSWORD: ${PAPER_MQTT_PASSWORD:-paper-backend-pass}
+      MQTT_TLS_CA_FILE: /mosquitto/config/certs/ca.crt
+      MQTT_MAX_PAYLOAD_BYTES: ${MQTT_MAX_PAYLOAD_BYTES:-262144}
+      MQTT_QUEUE_CAPACITY: ${MQTT_QUEUE_CAPACITY:-256}
+      TELEMETRY_MAX_SAMPLES_PER_MESSAGE: ${TELEMETRY_MAX_SAMPLES_PER_MESSAGE:-16384}
+    volumes:
+      - ./config/mosquitto/certs:/mosquitto/config/certs:ro
+    ports:
+      - "127.0.0.1:18080:8080"
+    networks: [paper_net]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  postgres_data_paper:
+
+networks:
+  paper_net:
+    driver: bridge

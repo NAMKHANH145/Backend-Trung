@@ -8,7 +8,8 @@ COPY go.mod go.sum* ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -o /app/server ./cmd/server && \
+RUN CGO_ENABLED=0 GOOS=linux go build -o /app/cloud3 ./cmd/cloud3 && \
+    CGO_ENABLED=0 GOOS=linux go build -o /app/server ./cmd/server && \
     CGO_ENABLED=0 GOOS=linux go build -o /app/mosquitto-auth-init ./cmd/mosquitto-auth-init && \
     CGO_ENABLED=0 GOOS=linux go build -o /app/mosquitto-reloader ./cmd/mosquitto-reloader && \
     CGO_ENABLED=0 GOOS=linux go build -o /app/mosquitto-credential-controller ./cmd/mosquitto-credential-controller && \
@@ -45,6 +46,14 @@ WORKDIR /app
 COPY --from=builder /app/gateway /app/gateway
 VOLUME ["/data/outbox"]
 ENTRYPOINT ["/app/gateway"]
+
+# Paper data-path server (cmd/cloud3): MQTT telemetry ingress -> Postgres ->
+# commit ACK only. Used by docker-compose.paper.yml; not the default target.
+FROM runtime AS paper
+WORKDIR /app
+COPY --from=builder /app/cloud3 /app/cloud3
+EXPOSE 8080
+ENTRYPOINT ["/app/cloud3"]
 
 # Keep backend last: existing docker build/smoke harnesses use the default target.
 FROM runtime AS backend
