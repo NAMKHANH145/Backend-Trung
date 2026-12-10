@@ -21,8 +21,8 @@ would invalidate the envelope claim, so it stays by design.
 | `internal/config` | Trimmed loader: database pool, server port, shutdown, MQTT ingress block only |
 | `internal/database` | pgx pool opener |
 | `internal/mqttingress` | Transport (Paho), queue/shaper, dedup, microbatching, ACK publish after commit |
-| `internal/telemetry` | Batch decode/validate, Postgres repositories, commit-ACK DTO. Twin entity IDs (`urn:ngsi-ld:...`) are inlined string joins — the twin *tables* are still part of the DB schema the ingress validates against |
-| `internal/gateway` | Identifier validation + Postgres availability classifier only (provisioning/admin/inventory removed) |
+| `internal/telemetry` | Batch decode/validate, Postgres persistence (ledger/temporal/reported-state/resources), commit-ACK DTO. HTTP history query/service/repository removed as dead code (no remaining callers after the httpapi trim) | Twin entity IDs (`urn:ngsi-ld:...`) are inlined string joins — the twin *tables* are still part of the DB schema the ingress validates against |
+| `internal/gateway` | Identifier validation only (provisioning/admin/inventory and the Postgres availability classifier removed with the history API) |
 | `internal/metrics` | Histogram/counter types used by ingress/telemetry |
 
 Transitive closure of `cmd/cloud3` is exactly these 6 packages.
