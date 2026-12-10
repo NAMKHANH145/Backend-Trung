@@ -80,31 +80,12 @@ func nonEmpty(lookup LookupFunc, key string) (string, bool) {
 	return value, ok && value != ""
 }
 
-func valueOrDefault(lookup LookupFunc, key, fallback string) string {
-	if value, ok := nonEmpty(lookup, key); ok {
-		return value
-	}
-	return fallback
-}
-
 func integer(lookup LookupFunc, key string, fallback, minimum, maximum int) (int, error) {
 	raw, ok := nonEmpty(lookup, key)
 	if !ok {
 		return fallback, nil
 	}
 	value, err := strconv.Atoi(raw)
-	if err != nil || value < minimum || value > maximum {
-		return 0, fmt.Errorf("%s must be an integer between %d and %d", key, minimum, maximum)
-	}
-	return value, nil
-}
-
-func integer64(lookup LookupFunc, key string, fallback, minimum, maximum int64) (int64, error) {
-	raw, ok := nonEmpty(lookup, key)
-	if !ok {
-		return fallback, nil
-	}
-	value, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || value < minimum || value > maximum {
 		return 0, fmt.Errorf("%s must be an integer between %d and %d", key, minimum, maximum)
 	}
