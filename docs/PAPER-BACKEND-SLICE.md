@@ -52,7 +52,10 @@ Transitive closure of `cmd/cloud3` is exactly these 6 packages.
   (including platform tables the Go code no longer touches). Trimming SQL
   by hand risks migration ordering/foreign keys; harmless extra tables
   are accepted for the paper fork.
-- `docs/`: upstream documentation, kept as reference; not built or run.
+- `docs/`: trimmed to this file plus `protocols/mqtt-v1.md` (uplink topics,
+  telemetry batch, commit-ACK contract). All upstream stage/client/dynsec
+  documentation was removed from the worktree; it remains in Git history
+  on the pre-trim commits.
 - Twin tables in the schema: ingress resource-graph checks still read
   `twin_entities/twin_states/twin_relationships`.
 
