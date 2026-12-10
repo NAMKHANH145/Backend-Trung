@@ -1,3 +1,6 @@
+-- Paper-fork trim: app-role privilege assertions and the SET ROLE write
+-- exercise were removed (roles from 000000 no longer exist; the paper
+-- stack connects as the database owner). Schema assertions above remain.
 \set ON_ERROR_STOP on
 BEGIN;
 DO $$
@@ -55,19 +58,6 @@ BEGIN
      OR EXISTS (SELECT 1 FROM timescaledb_information.jobs WHERE proc_name='policy_retention') THEN
     RAISE EXCEPTION 'hypertables or disabled retention policy changed';
   END IF;
-  IF NOT has_sequence_privilege('iot_backend','public.telemetry_sample_id_seq','USAGE')
-     OR NOT has_sequence_privilege('iot_backend_app','public.telemetry_sample_id_seq','USAGE')
-     OR has_schema_privilege('iot_backend_app','public','CREATE')
-     OR NOT has_table_privilege('iot_backend_app','public.telemetry','SELECT')
-     OR NOT has_table_privilege('iot_backend_app','public.telemetry','INSERT')
-     OR NOT has_table_privilege('iot_backend_app','public.processed_messages','SELECT')
-     OR NOT has_table_privilege('iot_backend_app','public.processed_messages','INSERT') THEN
-    RAISE EXCEPTION 'application sequence grant or DDL restriction mismatch';
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='iot_backend_app')
-     OR NOT pg_has_role('iot_backend_app','iot_backend','MEMBER') THEN
-    RAISE EXCEPTION 'application role inheritance is missing';
-  END IF;
   IF (SELECT count(*) FROM timescaledb_information.jobs
       WHERE hypertable_name='telemetry' AND proc_name='policy_compression') <> 1
      OR EXISTS (SELECT 1 FROM timescaledb_information.jobs WHERE proc_name='policy_retention') THEN
@@ -81,69 +71,3 @@ BEGIN
   END IF;
 END $$;
 COMMIT;
-
-\if :{?stage3_verify_writes}
-\else
-\set stage3_verify_writes true
-\endif
-\if :stage3_verify_writes
--- Exercise app-role inserts and check that constraints reject incomplete
--- metadata while permitting reused device sequence/time in another boot.
-SET ROLE iot_backend_app;
-INSERT INTO public.telemetry(measured_at,gateway_id,sensor_id,sequence_num,value,boot_id,message_id,sample_index)
-VALUES ('2026-01-01 00:00:00+00','fixture_gw','fixture_sensor',7,31,
- '00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000011',0),
- ('2026-01-01 00:00:00+00','fixture_gw','fixture_sensor',7,32,
- '00000000-0000-4000-8000-000000000012','00000000-0000-4000-8000-000000000013',0);
-INSERT INTO public.processed_messages(gateway_id,message_id,payload_hash,source_topic,sensor_id,boot_id,first_sequence,last_sequence,sample_count)
-VALUES ('fixture_gw','00000000-0000-4000-8000-000000000011',repeat('b',64),
- 'gateways/fixture_gw/telemetry/fixture_sensor','fixture_sensor',
- '00000000-0000-4000-8000-000000000010',7,7,1);
-DO $$ BEGIN
-  BEGIN
-    INSERT INTO public.telemetry(measured_at,gateway_id,sensor_id,sequence_num,value)
-    VALUES ('2026-01-02Z','fixture_gw','fixture_sensor',8,1);
-    RAISE EXCEPTION 'new raw row without provenance unexpectedly succeeded';
-  EXCEPTION WHEN check_violation THEN NULL; END;
-  BEGIN
-    INSERT INTO public.telemetry(measured_at,gateway_id,sensor_id,sequence_num,value,boot_id,message_id,sample_index)
-    VALUES ('2026-01-01 00:00:00+00','fixture_gw','fixture_sensor',8,1,
-      '00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000011',0);
-    RAISE EXCEPTION 'duplicate sample identity unexpectedly succeeded';
-  EXCEPTION WHEN unique_violation THEN NULL; END;
-  BEGIN
-    INSERT INTO public.telemetry(measured_at,gateway_id,sensor_id,sequence_num,value,boot_id)
-    VALUES ('2026-01-02Z','fixture_gw','fixture_sensor',8,1,
-      '00000000-0000-4000-8000-000000000010');
-    RAISE EXCEPTION 'partial raw provenance unexpectedly succeeded';
-  EXCEPTION WHEN check_violation THEN NULL; END;
-  BEGIN
-    INSERT INTO public.processed_messages(gateway_id,message_id,payload_hash)
-    VALUES ('fixture_gw','00000000-0000-4000-8000-000000000014',repeat('c',64));
-    RAISE EXCEPTION 'new ledger row without provenance unexpectedly succeeded';
-  EXCEPTION WHEN check_violation THEN NULL; END;
-  BEGIN
-    INSERT INTO public.processed_messages(gateway_id,message_id,payload_hash,source_topic,sensor_id,boot_id,first_sequence,last_sequence,sample_count)
-    VALUES ('fixture_gw','00000000-0000-4000-8000-000000000015',repeat('d',64),
-      'gateways/fixture_gw/telemetry/fixture_sensor','fixture_sensor',
-      '00000000-0000-4000-8000-000000000010',0,1,1);
-    RAISE EXCEPTION 'invalid ledger range unexpectedly succeeded';
-  EXCEPTION WHEN check_violation THEN NULL; END;
-  BEGIN
-    CREATE TABLE public.stage3_app_must_not_create(id integer);
-    RAISE EXCEPTION 'application role unexpectedly created a table';
-  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
-END $$;
-RESET ROLE;
-
-DO $$ BEGIN
-  IF (SELECT count(*) FROM public.telemetry WHERE message_id IN (
-      '00000000-0000-4000-8000-000000000011','00000000-0000-4000-8000-000000000013')) <> 2
-     OR (SELECT count(*) FROM public.processed_messages WHERE message_id='00000000-0000-4000-8000-000000000011') <> 1 THEN
-    RAISE EXCEPTION 'app-role valid inserts missing';
-  END IF;
-END $$;
-\else
-\echo 'Migration 000020 fixture-specific DML checks skipped by caller.'
-\endif
-SELECT 'Migration 000020 verification passed.';

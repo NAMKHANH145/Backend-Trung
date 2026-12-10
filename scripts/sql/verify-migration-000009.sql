@@ -13,10 +13,10 @@ BEGIN
     SELECT count(*)
     INTO migration_count
     FROM schema_migrations
-    WHERE version = ANY (ARRAY[1, 2, 3, 6, 7, 8, 9]::BIGINT[]);
+    WHERE version = ANY (ARRAY[1, 2, 6, 8, 9]::BIGINT[]);
 
-    IF migration_count <> 7 THEN
-        RAISE EXCEPTION 'Verification failed: expected 7 core migration versions, found %', migration_count;
+    IF migration_count <> 5 THEN
+        RAISE EXCEPTION 'Verification failed: expected 5 core migration versions, found %', migration_count;
     END IF;
 
     IF EXISTS (

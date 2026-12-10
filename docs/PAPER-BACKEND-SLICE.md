@@ -44,7 +44,9 @@ Transitive closure of `cmd/cloud3` is exactly these 6 packages.
 - Scripts: upstream feature test suites (`test-stage*`, `test-task*`,
   `test-paper-*`, `paper_p8_*`), media/admin/bootstrap helpers, Envoy/nginx
   and DynSec broker configs. Kept: `gen-certs.sh`, `run-migrations.sh`,
-  `backup-db.sh`, `scripts/sql/` (migration preflight/rollback).
+  `backup-db.sh`, and `scripts/sql/` trimmed to the verify/preflight/
+  rollback files for the retained migrations (000008/000009/000020/000025/
+  000026), each exercised against a fresh trimmed database.
 
 ## What deliberately remains
 
