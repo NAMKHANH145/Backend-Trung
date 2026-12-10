@@ -13,7 +13,7 @@ END $$;
 SELECT NOT EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = 24) AS apply_telemetry_ledger_timestamp \gset
 \if :apply_telemetry_ledger_timestamp
 SELECT EXISTS (SELECT 1 FROM public.schema_migrations
-               WHERE version = 23 AND name = 'sensor_control_intent') AS predecessor_ready \gset
+               WHERE version = 20 AND name = 'stage3_telemetry_ingestion') AS predecessor_ready \gset
 \if :predecessor_ready
 BEGIN;
 SET LOCAL lock_timeout = '10s';

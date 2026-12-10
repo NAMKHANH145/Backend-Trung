@@ -39,10 +39,6 @@ BEGIN
         RAISE EXCEPTION 'Cannot baseline: schema hardening is incomplete';
     END IF;
 
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'supabase_auth_admin')
-       OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'supabase_storage_admin') THEN
-        RAISE EXCEPTION 'Cannot baseline: Supabase roles are missing';
-    END IF;
 END
 $$;
 
@@ -50,9 +46,7 @@ INSERT INTO schema_migrations (version, name)
 VALUES
     (1, 'init_schema'),
     (2, 'digital_twin_tables'),
-    (3, 'supabase_roles'),
     (6, 'add_gateway_ownership_columns'),
-    (7, 'backfill_twin_gateway_ownership'),
     (8, 'schema_hardening'),
     (9, 'migration_tracking_and_sensor_urn')
 ON CONFLICT (version) DO NOTHING;
@@ -65,10 +59,7 @@ BEGIN
         WHERE (version, name) NOT IN (
             (1, 'init_schema'),
             (2, 'digital_twin_tables'),
-            (3, 'supabase_roles'),
-            (4, 'supabase_compat'),
             (6, 'add_gateway_ownership_columns'),
-            (7, 'backfill_twin_gateway_ownership'),
             (8, 'schema_hardening'),
             (9, 'migration_tracking_and_sensor_urn')
         )

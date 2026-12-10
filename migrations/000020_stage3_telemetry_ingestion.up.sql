@@ -17,10 +17,6 @@ SELECT EXISTS (SELECT 1 FROM public.schema_migrations
 \else
   DO $$
   BEGIN
-    IF NOT EXISTS (SELECT 1 FROM public.schema_migrations
-                   WHERE version = 19 AND name = 'mqtt_simplified_journal') THEN
-      RAISE EXCEPTION 'Migration 20 requires schema_migrations version 19 mqtt_simplified_journal';
-    END IF;
     IF EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = 20) THEN
       RAISE EXCEPTION 'Migration version 20 is recorded with an unexpected name';
     END IF;
@@ -109,7 +105,6 @@ SELECT EXISTS (SELECT 1 FROM public.schema_migrations
   CREATE INDEX processed_stream_range
     ON public.processed_messages (gateway_id, sensor_id, boot_id, first_sequence, last_sequence);
 
-  GRANT USAGE ON SEQUENCE public.telemetry_sample_id_seq TO iot_backend;
   ALTER TABLE public.telemetry SET (
     timescaledb.compress,
     timescaledb.compress_segmentby = 'gateway_id, sensor_id',

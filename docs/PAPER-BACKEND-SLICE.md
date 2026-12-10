@@ -48,10 +48,19 @@ Transitive closure of `cmd/cloud3` is exactly these 6 packages.
 
 ## What deliberately remains
 
-- `migrations/`: applied wholesale by Postgres initdb on a fresh volume
-  (including platform tables the Go code no longer touches). Trimming SQL
-  by hand risks migration ordering/foreign keys; harmless extra tables
-  are accepted for the paper fork.
+- `migrations/`: trimmed to the 9 files the retained code needs
+  (000001–000002 base+twin, 000006 gateway ownership, 000008 hardening,
+  000009 tracking baseline, 000020 telemetry provenance, 000024 ledger
+  timestamp, 000025–000026 telemetry FK/index cleanup), applied wholesale
+  by Postgres initdb on a fresh volume. Supabase role/compat/seed,
+  MQTT-credential (000010–000019), admin/membership, sensor-control,
+  stage6/stage8 migrations were removed; predecessor checks in
+  000009/000020/000024 adjusted accordingly. Verified on a fresh
+  TimescaleDB volume plus an end-to-end run (loadgen → gatewayingest →
+  this backend → Postgres rows + ACKs). Removed files remain in Git
+  history on the pre-trim commits. Extra tables created by 000001/000002
+  (`profiles`, `user_gateways`, `media_objects`, `twin_commands`,
+  `twin_outbox`) stay as harmless FK targets.
 - `docs/`: trimmed to this file plus `protocols/mqtt-v1.md` (uplink topics,
   telemetry batch, commit-ACK contract). All upstream stage/client/dynsec
   documentation was removed from the worktree; it remains in Git history
