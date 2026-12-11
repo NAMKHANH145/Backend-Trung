@@ -85,4 +85,4 @@ AGENTS.md
 
 # Config for frpc
 frpc_config/frpc.toml
-frpc_config/token
+frpc_config/token/src/cloud3
